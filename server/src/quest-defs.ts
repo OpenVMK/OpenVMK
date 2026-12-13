@@ -125,7 +125,8 @@ const ROOM = {
   SMALL_WORLD_IMPORTS: 38,
   STORYBOOKLAND: 40,
   TOM_SAWYERS_ISLAND: 64,
-  MARK_TWAIN: 68,
+  /** The public Steamboat, with the stage (68 is the steamboatprivate guest room). */
+  STEAMBOAT: 57,
   SHIPWRECK_GRAVEYARD: 78,
   PIRATES_TREASURE_ROOM: 88,
 } as const;
@@ -341,7 +342,7 @@ export const OFFICIAL_QUESTS: OfficialQuest[] = [
       },
       {
         type: TASK.ROOM,
-        room: ROOM.MARK_TWAIN,
+        room: ROOM.STEAMBOAT,
         hint: "Find the boat that is also a stage you can hop onto.",
       },
       {
