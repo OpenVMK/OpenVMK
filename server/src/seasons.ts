@@ -73,9 +73,13 @@ const SOUNDS: Record<Season, Record<string, string>> = {
  * for how that is handled).
  */
 const ROOMS: Record<Season, Record<string, { from: string; to: string }>> = {
-  xmas: {
-    "53": { from: "vmk_mad_hatter_private", to: "vmk_spaces/vmk_mad_hatter_private_xmas" },
-  },
+  // NOT the Mad Hatter guest room (53): `vmk_spaces/vmk_mad_hatter_private_xmas`
+  // exists, but every member in it is named `*_xmas`
+  // (`project.mad_hatter_private_xmas.xml`, ...). Room 53 still asks for
+  // `project.mad_hatter_private.xml`, finds nothing and draws a black screen.
+  // Using it would mean renaming those members (or the room code) and serving
+  // the `snowfall.ani` its variable.index names.
+  xmas: {},
   halloween: {
     "4": { from: "vmk_musical_mainstreet", to: "vmk_spaces/vmk_halloween/vmk_musical_mainstreet_penny_halloween" },
   },
