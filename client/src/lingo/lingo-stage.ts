@@ -359,6 +359,8 @@ export interface DrawRecord {
   /** Mirror flags — see `SpriteChannel.flipH`. Applied in `paint`. */
   flipH?: boolean;
   flipV?: boolean;
+  /** `the rotation of sprite`, degrees clockwise about `pivotX/pivotY`. */
+  rotation?: number;
   /**
    * The registration point in SCREEN coordinates (`x + regPoint`), i.e. where
    * `loc` landed. `flipH`/`flipV` mirror about THIS point, not the box centre —
@@ -993,6 +995,7 @@ export class Stage {
         ink: channel.ink,
         flipH: !!channel.flipH,
         flipV: !!channel.flipV,
+        rotation: Number(channel.rotation) || 0,
         // `loc` in screen space — the point `flipH`/`flipV` mirror about. Equals
         // `x + regPoint` (x is already `loc - regPoint`). See `blitMirrored`.
         pivotX: channel.locH,
@@ -1960,8 +1963,13 @@ export class Stage {
     record: DrawRecord,
   ): void {
     const mirrored = record.flipH || record.flipV;
-    const canTransform = target.save && target.restore && target.translate && target.scale;
-    if (!mirrored || !canTransform) {
+    // `the rotation of sprite` turns the picture clockwise about the same point
+    // (`loc`, the reg point) — canvas `rotate` is clockwise too in screen
+    // space. Applied after the mirror, so a flipped sprite turns as drawn.
+    const turn = (record.rotation ?? 0) % 360;
+    const canTransform = target.save && target.restore && target.translate && target.scale
+      && (!turn || target.rotate);
+    if ((!mirrored && !turn) || !canTransform) {
       this.blit(target, drawable, source, rotated, record);
       return;
     }
@@ -1969,7 +1977,8 @@ export class Stage {
     const cy = record.pivotY ?? record.y + record.height / 2;
     target.save!();
     target.translate!(cx, cy);
-    target.scale!(record.flipH ? -1 : 1, record.flipV ? -1 : 1);
+    if (turn) target.rotate!((turn * Math.PI) / 180);
+    if (mirrored) target.scale!(record.flipH ? -1 : 1, record.flipV ? -1 : 1);
     target.translate!(-cx, -cy);
     this.blit(target, drawable, source, rotated, record);
     target.restore!();

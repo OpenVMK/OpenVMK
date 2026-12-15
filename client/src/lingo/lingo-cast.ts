@@ -2290,6 +2290,16 @@ export class SpriteChannel {
    */
   flipH = 0;
   flipV = 0;
+  /**
+   * `the rotation of sprite` — degrees, clockwise, about `loc` (the reg point).
+   *
+   * Room `.ani` animations turn pictures with it every frame
+   * (`CAnimationChannel.update` → `#rotation`): the Music Mixer spotlights, the
+   * Drive-In beams, the High School spotlights, Shark Reef ripples and others.
+   * It used to be stored as a loose property nobody read, so they all stood
+   * still. Drawn in `Stage.blitMirrored`. `skew` is still not drawn.
+   */
+  rotation = 0;
   color: LingoValue = VOID;
   bgColor: LingoValue = VOID;
   /**
