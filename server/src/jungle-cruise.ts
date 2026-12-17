@@ -312,6 +312,8 @@ export class JungleCruiseGame {
     private readonly send: Send,
     private readonly label: string,
     private readonly onEnd: (end: GameEnd) => void,
+    /** Each stage under way: `theme` is its river section, `index` its place in COURSE. */
+    private readonly onStage?: (theme: string, index: number) => void,
   ) {}
 
   get isOver(): boolean {
@@ -373,6 +375,7 @@ export class JungleCruiseGame {
     this.nextDue = 1000;
     this.nextPowerup = 0;
     this.send(MSG.GAME_START_STAGE, [{ int: 0 }], `JC StartStage ${COURSE[this.stageIndex]}`);
+    this.onStage?.(COURSE[this.stageIndex].split(".")[0], this.stageIndex);
     // A round trip just finished: the bonus rides in the new cruise's first turn.
     if (this.stageIndex > 0 && this.stageIndex % THEMES.length === 0) {
       this.fuel += ROUND_TRIP_FUEL;
