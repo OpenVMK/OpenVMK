@@ -355,6 +355,7 @@ function buildSidebar() {
     link("#/items", "box", "Item Browser"),
     admin ? link("#/catalog", "cart", "Shop Catalogue") : null,
     admin ? link("#/prizes", "gift", "Prize Dispensers") : null,
+    admin ? link("#/codes", "key", "Secret Codes") : null,
     link("#/public-rooms", "door", "Public Rooms"),
     h("div", { class: "head" }, "Staff"),
     link("#/staff", "shield", "Staff List"),
@@ -396,6 +397,8 @@ const routes = [
   [/^\/catalog$/, pageCatalog],
   [/^\/prizes$/, pagePrizes],
   [/^\/prizes\/(\d+)$/, pagePrize],
+  [/^\/codes$/, pageCodes],
+  [/^\/codes\/([A-Za-z0-9-]+)$/, pageCode],
   [/^\/staff$/, pageStaff],
   [/^\/audit$/, pageAudit],
 ];
@@ -1948,6 +1951,202 @@ async function pagePrize(_params, idText) {
       h("div", { class: "panel-heading" }, "Add credits"),
       h("div", { class: "panel-body" },
         h("div", { class: "form-row" }, h("div", {}, h("label", {}, "Credits"), creditAmount), h("div", {}, h("label", {}, "Weight"), creditWeight), addCredits))));
+}
+
+/* ---------------------------------------------------------- secret codes */
+
+/** epoch ms <-> the value of an <input type="datetime-local">, in local time. */
+const toLocalInput = (ms) => {
+  if (!ms) return "";
+  const d = new Date(ms);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+const fromLocalInput = (v) => (v ? new Date(v).getTime() : null);
+
+async function pageCodes() {
+  if (!state.me?.admin) return h("div", { class: "alert alert-warning mt" }, "Secret codes need full admin permissions.");
+  const r = await api("codes");
+  const filter = h("input", { type: "search", placeholder: "Filter by code, note or reward", style: "width:320px" });
+  const tbody = h("tbody", {});
+  const now = Date.now();
+  const status = (c) => {
+    if (!c.enabled) return h("span", { class: "label label-default" }, "Off");
+    if (c.startsAt && now < c.startsAt) return h("span", { class: "label label-warning" }, "Not started");
+    if (c.expiresAt && now >= c.expiresAt) return h("span", { class: "label label-default" }, "Expired");
+    if (c.maxUses && c.uses >= c.maxUses) return h("span", { class: "label label-default" }, "Used up");
+    return h("span", { class: "label label-success" }, "On");
+  };
+  const render = () => {
+    const q = filter.value.trim().toLowerCase().replace(/-/g, "");
+    const rows = r.codes
+      .filter((c) => !q || c.code.toLowerCase().includes(q) || c.note.toLowerCase().includes(q) || c.rewards.join(" ").toLowerCase().includes(q))
+      .map((c) => h("tr", {},
+        h("td", { class: "nowrap" }, h("a", { href: `#/codes/${c.code}` }, h("code", {}, c.display))),
+        h("td", {}, status(c)),
+        h("td", {}, c.rewards.join(", ") || h("span", { class: "muted" }, "nothing")),
+        h("td", { class: "right nowrap" }, c.maxUses ? `${num(c.uses)} / ${num(c.maxUses)}` : `${num(c.uses)} / ∞`),
+        h("td", { class: "nowrap" }, c.expiresAt ? fmtTime(c.expiresAt) : "—"),
+        h("td", { class: "muted small" }, c.note)));
+    tbody.replaceChildren(...rows);
+    if (!rows.length) tbody.append(h("tr", {}, h("td", { colspan: 6, class: "muted" }, "No codes match.")));
+  };
+  filter.addEventListener("input", render);
+  render();
+  return h("div", {},
+    pageHeader("Secret Codes", h("a", { class: "btn btn-primary", href: "#/codes/new" }, icon("key"), "New code")),
+    h("p", { class: "muted" }, "Players type codes in the CODES tab of their inventory. Each player can use a code once; \"max uses\" caps it across everyone (1 = a single-use code)."),
+    h("div", { class: "mb" }, filter),
+    h("div", { class: "table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Code", "State", "Rewards", "Used", "Expires", "Note"].map((x) => h("th", {}, x)))),
+      tbody)));
+}
+
+async function pageCode(_params, idText) {
+  if (!state.me?.admin) return h("div", { class: "alert alert-warning mt" }, "Secret codes need full admin permissions.");
+  const isNew = idText === "new";
+  let r;
+  if (isNew) {
+    const gen = await api("codes/generate");
+    r = {
+      config: { code: gen.code, display: gen.code, enabled: true, maxUses: 0, startsAt: null, expiresAt: null, rewards: [], note: "", message: "" },
+      uses: 0, claims: [], names: {}, defaultMessage: "Congratulations, %name%! Your code gave you %prize%.",
+    };
+  } else {
+    r = await api(`codes/${idText}`);
+  }
+  const cfg = structuredClone(r.config);
+  cfg.code = r.config.display;
+  const original = isNew ? null : r.config.code;
+  let edited = isNew;
+  state.leaveGuard = () => edited;
+
+  const saveBtn = h("button", { class: "btn btn-primary", type: "button", disabled: !isNew }, isNew ? "Create" : "Save");
+  const touched = () => { edited = true; saveBtn.disabled = false; };
+
+  const tbody = h("tbody", {});
+  const renderRewards = () => {
+    const rows = cfg.rewards.map((p, i) => {
+      const isItem = p.kind === "item";
+      const isClothes = isItem && p.category === 2;
+      return h("tr", {},
+        h("td", { style: "width:52px" }, isItem ? itemImg(p.code, p.category, true) : icon("dollar")),
+        h("td", {}, isItem
+          ? [p.name || `Item ${p.code}`, h("span", { class: "muted small" }, ` (${p.code}, ${CATEGORY[p.category] ?? "?"})`)]
+          : "Credits"),
+        h("td", {}, isClothes
+          ? h("span", { class: "muted small" }, "1 (clothing)")
+          : h("input", {
+            type: "number", min: 1, value: isItem ? p.count : p.amount, style: "width:110px",
+            title: isItem ? "How many (pairs, for a teleporter)" : "Credits",
+            oninput: (e) => { const v = Math.trunc(Number(e.target.value)); if (isItem) p.count = v; else p.amount = v; touched(); },
+          })),
+        h("td", {}, isClothes
+          ? h("input", {
+            type: "number", min: 0, value: p.femaleCode || "", placeholder: "same", style: "width:110px",
+            title: "Set id a female character gets instead (tops come per sex: 44xxx male, 34xxx female)",
+            oninput: (e) => { p.femaleCode = Math.trunc(Number(e.target.value)) || 0; touched(); },
+          })
+          : ""),
+        h("td", {}, h("button", { class: "btn btn-danger btn-sm", type: "button", title: "Remove", onclick: () => { cfg.rewards.splice(i, 1); touched(); renderRewards(); } }, "✕")));
+    });
+    tbody.replaceChildren(...rows);
+    if (!rows.length) tbody.append(h("tr", {}, h("td", { colspan: 5, class: "muted" }, "No rewards yet. Add one below.")));
+  };
+
+  const codeInput = h("input", {
+    type: "text", value: cfg.code, maxlength: 19, style: "width:220px;font-family:monospace;text-transform:uppercase",
+    oninput: (e) => { cfg.code = e.target.value; touched(); },
+  });
+  const regen = h("button", { class: "btn btn-default", type: "button", onclick: async () => {
+    const g = await api("codes/generate");
+    codeInput.value = cfg.code = g.code;
+    touched();
+  } }, "Random");
+  const enabled = h("input", { type: "checkbox", checked: cfg.enabled, onchange: (e) => { cfg.enabled = e.target.checked; touched(); } });
+  const maxUses = h("input", { type: "number", min: 0, value: cfg.maxUses, style: "width:120px", title: "0 = no limit", oninput: (e) => { cfg.maxUses = Math.trunc(Number(e.target.value)); touched(); } });
+  const startsAt = h("input", { type: "datetime-local", value: toLocalInput(cfg.startsAt), onchange: (e) => { cfg.startsAt = fromLocalInput(e.target.value); touched(); } });
+  const expiresAt = h("input", { type: "datetime-local", value: toLocalInput(cfg.expiresAt), onchange: (e) => { cfg.expiresAt = fromLocalInput(e.target.value); touched(); } });
+  const note = h("input", { type: "text", value: cfg.note, maxlength: 200, placeholder: "Where it came from (staff only)", style: "width:100%", oninput: (e) => { cfg.note = e.target.value; touched(); } });
+  const message = h("input", { type: "text", value: cfg.message, maxlength: 240, placeholder: r.defaultMessage, style: "width:100%", oninput: (e) => { cfg.message = e.target.value; touched(); } });
+
+  const picker = itemPicker();
+  const itemCount = h("input", { type: "number", min: 1, max: 100, value: "1", style: "width:90px" });
+  const addItem = h("button", { class: "btn btn-success", type: "button", onclick: () => {
+    const sel = picker.selected();
+    if (!sel) return toast("Pick an item first.", true);
+    const count = sel.category === 2 ? 1 : Math.max(1, Math.trunc(Number(itemCount.value)) || 1);
+    cfg.rewards.push({ kind: "item", code: sel.code, category: sel.category, femaleCode: 0, count, amount: 0, name: sel.name });
+    touched();
+    renderRewards();
+  } }, icon("gift"), "Add item");
+  const creditAmount = h("input", { type: "number", min: 1, value: "100", style: "width:120px" });
+  const addCredits = h("button", { class: "btn btn-success", type: "button", onclick: () => {
+    const amount = Math.trunc(Number(creditAmount.value));
+    if (!(amount >= 1)) return toast("Enter a number of credits.", true);
+    cfg.rewards.push({ kind: "credits", code: 0, category: 0, femaleCode: 0, count: 1, amount });
+    touched();
+    renderRewards();
+  } }, icon("dollar"), "Add credits");
+
+  saveBtn.addEventListener("click", async () => {
+    const res = await act("codes/save", { original, config: cfg }, saveBtn);
+    if (res) {
+      edited = false;
+      if (res.code !== original) go(`#/codes/${res.code}`);
+      else route();
+    }
+  });
+
+  const menu = isNew ? null : actionsMenu([
+    ["Let everyone use it again…", async () => {
+      if (await modal("Clear every redemption?", { text: "Everyone who used this code can use it again, and the use count starts from 0.", confirm: "Clear" })) {
+        if (await act(`codes/${original}/reset`, {})) route();
+      }
+    }],
+    ["Delete this code…", async () => {
+      if (await modal("Delete the code?", { text: "The code and its redemption records are removed. What players already got stays theirs.", confirm: "Delete", danger: true })) {
+        if (await act(`codes/${original}/delete`, {})) { edited = false; go("#/codes"); }
+      }
+    }],
+  ]);
+
+  const claims = table(["Player", "Redeemed", ""],
+    r.claims.map((c) => h("tr", {},
+      h("td", {}, userLink(c.userId, r.names)),
+      h("td", { class: "nowrap" }, fmtTime(c.claimedAt)),
+      h("td", {}, h("button", { class: "btn btn-default btn-sm", onclick: async (e) => {
+        if (await act(`codes/${original}/reset`, { userId: c.userId }, e.currentTarget)) route();
+      } }, "Allow again")))),
+    "Nobody has used this code yet.");
+
+  renderRewards();
+  return h("div", {},
+    pageHeader(isNew ? "New Secret Code" : `Secret Code ${r.config.display}`, saveBtn, menu),
+    isNew ? null : h("p", { class: "muted small" }, `${num(r.uses)} redemption(s)${cfg.maxUses ? ` of ${num(cfg.maxUses)}` : ""}.`),
+    h("div", { class: "panel" },
+      h("div", { class: "panel-heading" }, "Code"),
+      h("div", { class: "panel-body" },
+        h("div", { class: "form-row" },
+          h("div", {}, h("label", {}, "Code (16 letters/digits)"), h("div", { class: "flex" }, codeInput, regen)),
+          h("div", {}, h("label", {}, "Active"), h("label", { style: "font-weight:400" }, enabled, " on")),
+          h("div", {}, h("label", {}, "Max uses (0 = no limit)"), maxUses),
+          h("div", {}, h("label", {}, "Starts"), startsAt),
+          h("div", {}, h("label", {}, "Expires"), expiresAt)),
+        h("div", { class: "mt" }, h("label", {}, "Note"), note),
+        h("div", { class: "mt" }, h("label", {}, "Message to the player (%name% and %prize% are filled in)"), message),
+        h("p", { class: "muted small mt" }, "Each player can redeem a code once. Dashes and case don't matter."))),
+    h("h3", { class: "section-title" }, "Rewards (all are given)"),
+    h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["", "Reward", "Amount", "Female variant", ""].map((x) => h("th", {}, x)))), tbody)),
+    h("div", { class: "panel" },
+      h("div", { class: "panel-heading" }, "Add an item"),
+      h("div", { class: "panel-body" }, picker.el,
+        h("div", { class: "form-row mt" }, h("div", {}, h("label", {}, "Count"), itemCount), addItem))),
+    h("div", { class: "panel" },
+      h("div", { class: "panel-heading" }, "Add credits"),
+      h("div", { class: "panel-body" },
+        h("div", { class: "form-row" }, h("div", {}, h("label", {}, "Credits"), creditAmount), addCredits))),
+    isNew ? null : h("h3", { class: "section-title" }, "Redeemed by"),
+    isNew ? null : claims);
 }
 
 /* ---------------------------------------------------------------- staff */
