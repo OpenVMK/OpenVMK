@@ -472,6 +472,12 @@ export const MSG = {
    */
   LIST_ITEM_GROUPS: 2930,
   /**
+   * `CRoomItemGiftHandler.DisplayGiftMessage`: `[int invId, int ref, int editable,
+   * int background, str headline, str body, str sender, str date]` - opens a
+   * gift's greeting card. See gifts.ts.
+   */
+  DISPLAY_GIFT_MESSAGE: 2931,
+  /**
    * `CVMKCentralHandler.openCatalogPage`: `[int shop, int page]` — opens the
    * shop on that page (`showCatalogPage`). Answers `701`.
    */
@@ -1109,6 +1115,10 @@ export const CMD = {
    * room double-clicking it, which is the entire point of interactive pieces.
    */
   USE_ITEM: 584,
+  /** Save a gift's greeting, once. `CGiftInterface.SendData`; see gifts.ts. */
+  WRITE_GIFT_MESSAGE: 931,
+  /** `[int 1, int invRowId]` - read a gift's greeting (`CRoomItemGift.OpenFromInventory`). */
+  READ_GIFT_MESSAGE: 932,
   /**
    * A settings dialog was SAVED: `[int ref, int count, (str key, str value) × count]`.
    * Sent by the dark-ride editor (`CRoomItemProximityConfig`, keys f fr r br b

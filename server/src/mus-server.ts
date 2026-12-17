@@ -125,7 +125,21 @@ import {
   getInventoryPartner,
   transferItem,
   renameCharacter,
+  returnToInventory,
+  getGiftGreeting,
+  saveGiftGreeting,
 } from "./db.js";
+import {
+  GIFT_BACKGROUNDS,
+  GIFT_BODY_MAX,
+  GIFT_HEADLINE_MAX,
+  GIFT_OPEN_MS,
+  GIFT_STATE_CLOSED,
+  GIFT_STATE_OPEN,
+  displayGiftParams,
+  greetingText,
+  isGift,
+} from "./gifts.js";
 import { figureSetsStamp, loadAvatarCatalogue, type AvatarCatalogue } from "./avatar-sets.js";
 import {
   CMD,
@@ -1949,9 +1963,9 @@ function returnRoomContents(room: string): string {
   const credit = (ownerId: number) => returned.set(ownerId, (returned.get(ownerId) ?? 0) + 1);
   for (const item of items) {
     if (item.ownerId === null) continue;
-    // A teleporter half goes back still paired, as in "take away".
-    if (item.pair) addPairedItem(item.ownerId, item.typeCode, ITEM_CATEGORY.items, item.pair);
-    else addItems(item.ownerId, [item.typeCode], ITEM_CATEGORY.items);
+    // A teleporter half goes back still paired and a gift with its greeting,
+    // as in "take away".
+    returnToInventory(item.ownerId, item);
     credit(item.ownerId);
   }
   for (const poster of posters) {
@@ -2384,6 +2398,12 @@ function broadcastState(item: RoomItem, state: number): void {
 const RIDE_TRIGGER_HOLD_MS = Number(process.env.VMK_RIDE_TRIGGER_HOLD_MS ?? 6000);
 /** ref -> the pending switch back to state 0. Items are shared, so this is global. */
 const rideTriggerTimers = new Map<number, ReturnType<typeof setTimeout>>();
+/**
+ * ref -> the open Surprise Gift's pending close. Open is never STORED: a gift
+ * reloads closed, so a restart mid-minute cannot leave one stuck open, and its
+ * presence here is what "currently open" means.
+ */
+const giftCloseTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
 /**
  * Someone — walking or riding — stepped onto `tile`: switch on every dark-ride
@@ -4643,7 +4663,11 @@ function createVmkSession(
       entry.ids.push(row.id);
       furniPairs.set(row.pair.id, entry);
     }
-    const furniByType = group(furni.filter((row) => !row.pair));
+    // Surprise Gifts: ONE slot per gift (`g<rowId>`), never stacked. Each
+    // carries its own greeting, and the wiki is explicit that gifts show
+    // separately so you can tell a written one from a blank one.
+    const furniGifts = furni.filter((row) => !row.pair && isGift(row.typeCode));
+    const furniByType = group(furni.filter((row) => !row.pair && !isGift(row.typeCode)));
     // Pins group by type AND stars: a 3-star pin and a 1-star pin of the same
     // magic are different things to combine, so they must not share a slot.
     const pinsByType = new Map<string, { typeCode: number; level: number; ids: number[] }>();
@@ -4675,7 +4699,7 @@ function createVmkSession(
       // reads this many records and then keeps reading the stream as the next
       // field, so a count that is one out desynchronises the whole message
       // rather than dropping one row.
-      { int: clothes.length + furniByType.size + furniPairs.size + pinsByType.size + postersByType.size + tickets.length },
+      { int: clothes.length + furniByType.size + furniPairs.size + furniGifts.length + pinsByType.size + postersByType.size + tickets.length },
     ];
     for (const setId of clothes) {
       params.push(
@@ -4703,6 +4727,16 @@ function createVmkSession(
         { int: ITEM_CATEGORY_FURNITURE },
         { str: `p${pairId}` },
         { int: ids.length },
+        { int: 0 }, // paramCount
+      );
+    }
+    for (const gift of furniGifts) {
+      params.push(
+        { int: gift.id },
+        { int: gift.typeCode },
+        { int: ITEM_CATEGORY_FURNITURE },
+        { str: `g${gift.id}` },
+        { int: 1 },
         { int: 0 }, // paramCount
       );
     }
@@ -4842,7 +4876,7 @@ function createVmkSession(
    * not know under `#undefined`, which no page shows — so an item ARRIVING
    * (pick-up, purchase) still needs the full list.
    */
-  const sendGroupCount = (category: number, typeCode: number, pairId?: number): void => {
+  const sendGroupCount = (category: number, typeCode: number, pairId?: number, giftRowId?: number): void => {
     if (!live) return;
     // The diagnostic furniture filters change what the grid holds; keep the
     // full resend under them rather than second-guess it.
@@ -4850,13 +4884,19 @@ function createVmkSession(
       queueItemList(1);
       return;
     }
-    const rows = getOwnedItems(live.userId, category).filter(
-      (row) =>
-        row.typeCode === typeCode &&
-        !row.worn &&
-        (pairId === undefined ? !row.pair : row.pair?.id === pairId),
-    );
-    const group = pairId === undefined ? String(typeCode) : `p${pairId}`;
+    // A gift is a slot of its own (`g<rowId>`, see sendItemList): when it
+    // leaves, its slot simply empties.
+    const rows =
+      giftRowId !== undefined
+        ? getOwnedItems(live.userId, category).filter((row) => row.id === giftRowId)
+        : getOwnedItems(live.userId, category).filter(
+            (row) =>
+              row.typeCode === typeCode &&
+              !row.worn &&
+              !isGift(row.typeCode) &&
+              (pairId === undefined ? !row.pair : row.pair?.id === pairId),
+          );
+    const group = giftRowId !== undefined ? `g${giftRowId}` : pairId === undefined ? String(typeCode) : `p${pairId}`;
     send(
       MSG.LIST_ITEM_GROUPS,
       [{ int: 1 }, { int: 1 }, { str: group }, { int: rows.length }, { int: rows[0]?.id ?? 0 }],
@@ -8710,6 +8750,40 @@ function createVmkSession(
         lastUse.set(ref, now);
       }
 
+      // A Surprise Gift: the character pops out for the whole room and goes
+      // back after about a minute, and whoever double-clicked reads the
+      // greeting. Its owner, while it is still blank, gets the card to WRITE —
+      // our inventory build has no double-click for gifts, so the room is
+      // where a greeting is written. See gifts.ts.
+      if (isGift(item.typeCode)) {
+        if (!use) return; // the state button would leave it open for good
+        if (!giftCloseTimers.has(ref)) {
+          broadcastState(item, GIFT_STATE_OPEN);
+          giftCloseTimers.set(
+            ref,
+            setTimeout(() => {
+              giftCloseTimers.delete(ref);
+              const still = getRoomItem(ref);
+              if (still) broadcastState(still, GIFT_STATE_CLOSED);
+            }, GIFT_OPEN_MS),
+          );
+        }
+        const greeting = item.giftId !== undefined ? getGiftGreeting(item.giftId) : undefined;
+        const editable = !greeting && item.ownerId === live?.userId;
+        if (greeting || editable) {
+          send(
+            MSG.DISPLAY_GIFT_MESSAGE,
+            displayGiftParams(0, ref, editable, greeting),
+            `DisplayGiftMessage ref=${ref} ${editable ? "write" : `read #${greeting?.id}`}`,
+          );
+        }
+        console.log(
+          `[${label}] ${characterName} opened gift ref=${ref} type=${item.typeCode} ` +
+            `(${greeting ? `greeting #${greeting.id} from ${greeting.senderName}` : editable ? "blank, owner writes" : "blank"})`,
+        );
+        return;
+      }
+
       // A ride door opens for whoever matched its pattern, and for nobody else:
       // no stored state, no broadcast. `CRoomItemStateAnimator.select` checks the
       // pattern and sends 584 only on a match; state 2 has no pattern to match,
@@ -8901,6 +8975,95 @@ function createVmkSession(
         `[${label}] ${use ? "used" : "toggled"} ref=${ref} type=${item.typeCode} ` +
           `state ${item.state} -> ${next} ${picks ? "picked from" : "of"} [${states.join(",")}]`,
       );
+      return;
+    }
+
+    if (command === CMD.READ_GIFT_MESSAGE) {
+      // `[int 1, int invRowId]` — `CRoomItemGift.OpenFromInventory`, which our
+      // client reaches from the quest prize page's VIEW GREETING. Only the
+      // row's owner can name it; a blank one opens for writing.
+      if (!live) return;
+      let at = 0;
+      const invId = decodeToInt(body, at);
+      at = invId.next;
+      const rowId = at < body.length ? decodeToInt(body, at).value : 0;
+      const row = getOwnedItem(rowId, live.userId);
+      if (!row || !isGift(row.typeCode)) {
+        console.log(`[${label}] refused gift read inv=${invId.value} row=${rowId} — not a gift of yours`);
+        return;
+      }
+      const greeting = row.giftId !== undefined ? getGiftGreeting(row.giftId) : undefined;
+      send(
+        MSG.DISPLAY_GIFT_MESSAGE,
+        displayGiftParams(1, rowId, !greeting, greeting),
+        `DisplayGiftMessage inv row=${rowId} ${greeting ? `read #${greeting.id}` : "write"}`,
+      );
+      return;
+    }
+
+    if (command === CMD.WRITE_GIFT_MESSAGE) {
+      // `CGiftInterface.SendData`: `[int invId, int ref, int background]`, then
+      // the headline and the body as two canned blocks, each count first.
+      // invId is what 2931 said: 1 = an inventory row, 0 = a placed item.
+      if (!live) return;
+      let offset = 0;
+      const readInt = () => {
+        const { value, next } = decodeToInt(body, offset);
+        offset = next;
+        return value;
+      };
+      const readStr = () => {
+        const { value, next } = readClientString(body, offset);
+        offset = next;
+        return value;
+      };
+      const readCanned = (maxChars: number): string => {
+        if (offset >= body.length) return "";
+        const count = readInt();
+        if (!Number.isFinite(count) || count <= 0 || count > 512) return "";
+        let taken = 0;
+        const tokens = decodeChat(readInt, readStr, () => offset < body.length && taken++ < count);
+        return greetingText(clampCanned(tokens, maxChars), characterName, maxChars);
+      };
+      try {
+        const invId = readInt();
+        const ref = readInt();
+        const background = readInt();
+        const headline = readCanned(GIFT_HEADLINE_MAX);
+        const text = readCanned(GIFT_BODY_MAX);
+        if (!Number.isInteger(background) || background < 1 || background > GIFT_BACKGROUNDS) {
+          console.log(`[${label}] refused gift save ref=${ref} — background ${background}`);
+          return;
+        }
+        // "You can't save a blank greeting." — the client checks; so do we.
+        if (!headline && !text) {
+          console.log(`[${label}] refused gift save ref=${ref} — blank`);
+          return;
+        }
+        let typeCode: number | undefined;
+        if (invId === 1) {
+          typeCode = getOwnedItem(ref, live.userId)?.typeCode;
+        } else {
+          const placed = getRoomItem(ref);
+          typeCode = placed && placed.room === currentRoomName ? placed.typeCode : undefined;
+        }
+        if (typeCode === undefined || !isGift(typeCode)) {
+          console.log(`[${label}] refused gift save inv=${invId} ref=${ref} — not a gift of yours here`);
+          return;
+        }
+        const saved = saveGiftGreeting(
+          invId === 1
+            ? { table: "items", id: ref, ownerId: live.userId }
+            : { table: "room_items", ref, ownerId: live.userId },
+          { background, headline, body: text, senderId: live.userId, senderName: characterName },
+        );
+        console.log(
+          `[${label}] ${saved ? "saved" : "refused (not yours, or already written)"} gift greeting ` +
+            `inv=${invId} ref=${ref} card=${background}: ${JSON.stringify(headline)} / ${JSON.stringify(text)}`,
+        );
+      } catch (e) {
+        console.warn(`[${label}] malformed WriteGiftMessage: ${(e as Error).message}`);
+      }
       return;
     }
 
@@ -9127,7 +9290,7 @@ function createVmkSession(
       // set, so the item renders as nothing while every stage reports success.
       // A teleporter half keeps its pair as it moves into the room.
       const placed = asPlaced(
-        placeRoomItem(currentRoomName, live.userId, owned.typeCode, tile, facing, 0, owned.pair),
+        placeRoomItem(currentRoomName, live.userId, owned.typeCode, tile, facing, 0, owned.pair, owned.giftId),
       );
       const params = createElements([placed]);
       const audience = occupantsOf(currentRoomName);
@@ -9140,7 +9303,7 @@ function createVmkSession(
       // is the only thing that gets the count badge right.
       // Now `2930` does it in place: it sets the count (0 drops the slot)
       // without a full resend.
-      sendGroupCount(ITEM_CATEGORY.items, owned.typeCode, owned.pair?.id);
+      sendGroupCount(ITEM_CATEGORY.items, owned.typeCode, owned.pair?.id, isGift(owned.typeCode) ? owned.id : undefined);
       console.log(
         `[${label}] placed inventory item ${owned.id} (type ${owned.typeCode}) ` +
           `on tile ${tile} in ${currentRoomName} -> ref ${placed.ref}`,
@@ -9810,9 +9973,9 @@ function createVmkSession(
         // ceases to exist when taken away — there is no inventory to credit,
         // and inventing one would hand players room decor they never bought.
         if (item.ownerId !== null) {
-          // A teleporter half goes back still paired — pairs are never re-linked.
-          if (item.pair) addPairedItem(item.ownerId, item.typeCode, ITEM_CATEGORY.items, item.pair);
-          else addItems(item.ownerId, [item.typeCode], ITEM_CATEGORY.items);
+          // A teleporter half goes back still paired — pairs are never re-linked
+          // — and a gift keeps its greeting.
+          returnToInventory(item.ownerId, item);
         }
         console.log(
           `[${label}] picked up item ref=${ref} type=${item.typeCode} ` +
