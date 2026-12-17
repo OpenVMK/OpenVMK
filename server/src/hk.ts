@@ -32,6 +32,7 @@ import {
   resetClaims,
   savePrizeConfig,
 } from "./room-prizes.js";
+import * as codes from "./redeem-codes.js";
 import {
   ALL_PERMISSIONS,
   ITEM_CATEGORY,
@@ -1011,6 +1012,71 @@ async function api(req: IncomingMessage, me: User, path: string, url: URL): Prom
       stats: claimStats(roomId),
       defaultMessage: DEFAULT_MESSAGE,
       names: namesFor([room.ownerId]),
+    };
+  }
+
+  // ---- secret codes (redeem-codes.ts)
+  // Shared database, read on every attempt: a save needs no bridge call.
+  if (seg[0] === "codes") {
+    need(me, "admin");
+    const withNames = (rewards: codes.CodeReward[]) =>
+      rewards.map((r) => ({
+        ...r,
+        name: r.kind === "item" ? itemName(r.code) : "",
+        femaleName: r.femaleCode ? itemName(r.femaleCode) : "",
+      }));
+
+    if (!seg[1]) {
+      const list = codes.listCodes().map((c) => ({
+        code: c.code,
+        display: codes.formatCode(c.code),
+        enabled: c.enabled,
+        maxUses: c.maxUses,
+        uses: c.uses,
+        startsAt: c.startsAt,
+        expiresAt: c.expiresAt,
+        note: c.note,
+        rewards: c.rewards.map(codes.rewardLabel),
+        updatedAt: c.updatedAt,
+      }));
+      return { codes: list };
+    }
+    if (seg[1] === "generate") return { code: codes.formatCode(codes.generateCode()) };
+
+    if (seg[1] === "save" && method === "POST") {
+      const original = typeof body.original === "string" && body.original ? body.original : null;
+      let saved: codes.RedeemCode;
+      try {
+        saved = codes.saveCode(original, body.config, me.id);
+      } catch (err) {
+        throw new HkError(400, (err as Error).message);
+      }
+      const what = `${codes.formatCode(saved.code)}${original && codes.normalizeCode(original) !== saved.code ? ` (was ${codes.formatCode(codes.normalizeCode(original))})` : ""}`;
+      log(original ? "code_edit" : "code_create", null, `${what}: ${saved.enabled ? "on" : "off"}; ${saved.rewards.map(codes.rewardLabel).join(", ")}`);
+      return { message: "Code saved. Players can use it straight away.", code: saved.code };
+    }
+
+    const code = codes.normalizeCode(seg[1]);
+    if (method === "POST" && seg[2] === "delete") {
+      const gone = codes.deleteCode(code);
+      log("code_delete", null, codes.formatCode(code));
+      return { message: gone ? "Code deleted." : "There was no such code." };
+    }
+    const stored = codes.getCode(code);
+    if (!stored) throw new HkError(404, "No such code.");
+    if (method === "POST" && seg[2] === "reset") {
+      const userId = body.userId == null || body.userId === "" ? undefined : int(body.userId, "user id");
+      const n = codes.resetClaims(code, userId);
+      log("code_reset", userId ?? null, `${codes.formatCode(code)}: ${n} record(s)`);
+      return { message: `Cleared ${n} record(s). ${userId === undefined ? "Everyone" : "That player"} can use the code again.` };
+    }
+    const claims = codes.listClaims(code);
+    return {
+      config: { ...stored, display: codes.formatCode(stored.code), rewards: withNames(stored.rewards) },
+      uses: codes.useCount(code),
+      claims,
+      names: namesFor(claims.map((c) => c.userId)),
+      defaultMessage: codes.DEFAULT_MESSAGE,
     };
   }
 

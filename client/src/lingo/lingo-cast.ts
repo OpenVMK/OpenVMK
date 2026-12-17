@@ -237,6 +237,13 @@ export function onFieldSelection(hook: (member: CastMember) => void): void {
   fieldSelectionHook = hook;
 }
 
+/** Called when `the editable of sprite` is set TRUE — see `SpriteChannel.editable`. */
+let spriteEditableHook: ((channel: SpriteChannel) => void) | null = null;
+
+export function onSpriteEditable(hook: (channel: SpriteChannel) => void): void {
+  spriteEditableHook = hook;
+}
+
 /** One sub-sprite of a film loop frame, as emitted by `AssetExtractor`. */
 export interface FilmLoopCell {
   channel: number;
@@ -2158,6 +2165,29 @@ export class SpriteChannel {
    * gets its `registerProcedure` / `setID` surface.
    */
   scriptInstanceList: LingoValue = new LingoList([]);
+
+  private ownEditable: LingoValue = 0;
+
+  /**
+   * `the editable of sprite`. ⚠ SETTING IT TRUE PUTS THE INSERTION POINT THERE.
+   *
+   * The inventory CODES tab (`CInvPageCode._EventProc`) moves from one 4-letter
+   * box to the next with nothing but `setEdit(1)` on the next box — and
+   * `CWindowFieldWrapper.prepare` has already made every field editable, so
+   * the assignment changes no state at all; focus moving is its only effect.
+   * Without it all 16 characters piled into the first box. The other
+   * `setEdit(…, 1)` callers want the same: the code page's own initial focus,
+   * the Pirates chat field, and the chat bar (which also re-focuses itself
+   * through `selection` straight after).
+   */
+  get editable(): LingoValue {
+    return this.ownEditable;
+  }
+
+  set editable(value: LingoValue) {
+    this.ownEditable = value;
+    if (lingoTruthy(value)) spriteEditableHook?.(this);
+  }
 
   /**
    * `the member of sprite`. Director lets it be cleared by assigning 0 or VOID,

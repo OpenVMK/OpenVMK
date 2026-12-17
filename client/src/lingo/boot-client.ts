@@ -21,6 +21,7 @@ import {
   CastLib,
   CastRegistry,
   onFieldSelection,
+  onSpriteEditable,
   parseCastManifest,
   registerCastBuiltins,
   setBitmapLoader,
@@ -3285,6 +3286,13 @@ export async function bootClient(options: BootOptions): Promise<BootedClient> {
     // Not on stage yet — automatic focus still lands on the lowest editable
     // field, which is the chat bar in a room.
     setTheProperty("keyboardFocusSprite", -1);
+  });
+
+  // `the editable of sprite = TRUE` focuses it — see `SpriteChannel.editable`.
+  onSpriteEditable((channel) => {
+    const member = channel.member;
+    if (member.kind !== "field" || !member.editable) return;
+    setTheProperty("keyboardFocusSprite", channel.spriteNum);
   });
 
   options.canvas.addEventListener("pointerdown", (event) => {

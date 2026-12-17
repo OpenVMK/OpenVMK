@@ -215,6 +215,7 @@ import {
   type Dispensed,
   type PrizeTrigger,
 } from "./room-prizes.js";
+import { formatCode, redeem } from "./redeem-codes.js";
 import { DOOR_OPEN, DOOR_SHUT, followTrack, isRideDoor, isRideStart, isRideTrack, planRide, rideOnFromTeleporter, type RidePlan } from "./rides.js";
 import {
   DARK_RIDE_COURTYARD,
@@ -10514,6 +10515,32 @@ function createVmkSession(
 
     if (command === CMD.REQUEST_BALANCE) {
       sendCredits();
+      return;
+    }
+
+    if (command === CMD.CODE_REDEMPTION) {
+      // `[str code]` from the inventory CODES tab (redeem-codes.ts).
+      if (!live) return;
+      let raw = "";
+      try {
+        raw = readClientString(body).value.slice(0, 64);
+      } catch {
+        /* malformed: treated as a wrong code */
+      }
+      const result = redeem(live.userId, characterName, raw);
+      const shown = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!result.ok) {
+        console.log(`[${label}] code ${formatCode(shown) || "(empty)"} refused for "${characterName}": ${result.reason}`);
+      } else {
+        console.log(`[${label}] code ${formatCode(result.code.code)} redeemed by "${characterName}": ${result.text}`);
+        send(MSG.CODE_REDEMPTION_OK, [], "CodeRedemptionOK");
+        if (result.credits !== undefined) {
+          send(MSG.RECEIVE_CREDITS, [{ int: result.credits }], `ReceiveCredits ${result.credits} (code)`);
+        }
+        if (result.items) queueItemList(1);
+      }
+      // Target 3: "VMK Staff Alert to VMK" — the title that fits the header.
+      send(MSG.ADMIN_MESSAGE, [{ str: wireText(result.message) }, { int: 3 }], "AdminMessage (code redemption)");
       return;
     }
 

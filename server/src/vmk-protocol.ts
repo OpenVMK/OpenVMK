@@ -324,6 +324,11 @@ export const MSG = {
    * un-created and the Character window draws as a blank panel.
    */
   AVAILABLE_SETS: 2501,
+  /**
+   * No body. `CInventoryHandler._CodeRedemptionOK` only `put`s "Code !!!", so
+   * the player is told the result with `ADMIN_MESSAGE` instead.
+   */
+  CODE_REDEMPTION_OK: 2013,
   /** `int credits` — reply to `REQUEST_BALANCE` (14). */
   RECEIVE_CREDITS: 2014,
   /**
@@ -1212,6 +1217,11 @@ export const CMD = {
   GET_ITEM_LIST: 532,
   /** No body. Answer with `RECEIVE_CREDITS` (2014). */
   REQUEST_BALANCE: 14,
+  /**
+   * `str code`: the inventory CODES tab's four boxes run together (16 chars,
+   * lower case as typed, no dashes). See redeem-codes.ts.
+   */
+  CODE_REDEMPTION: 13,
   /**
    * Room entry. `PUBLIC_SPACE_REQUEST` is how the client asks to be put into a
    * public space; the navigator listens for 2040 `_EntranceDenied`,
