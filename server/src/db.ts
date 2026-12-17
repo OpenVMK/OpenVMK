@@ -546,6 +546,34 @@ db.exec(`
     }
   }
   /**
+   * Gift greetings (the Surprise Gifts, `CRoomObjectType1229`-`1232` =
+   * `CRoomItemGift`). A greeting is written ONCE and then travels with the gift
+   * through room, inventory and trades, so — like a teleporter pair — the row
+   * carries a `gift_id` on both tables. NULL = not written yet.
+   */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS gift_greetings (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      background  INTEGER NOT NULL,
+      headline    TEXT    NOT NULL,
+      body        TEXT    NOT NULL,
+      sender_id   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      sender_name TEXT    NOT NULL,
+      saved_at    INTEGER NOT NULL
+    );
+  `);
+  for (const table of ["items", "room_items"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (columns.length > 0 && !columns.some((c) => String(c.name) === "gift_id")) {
+      try {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN gift_id INTEGER`);
+        logMigration(`[db] ${table}: added missing column gift_id`);
+      } catch {
+        /* added concurrently by the other server — nothing to do */
+      }
+    }
+  }
+  /**
    * Posters share `room_items` with furniture so refs stay unique across both:
    * `521 PickItem` identifies what to take down by ref alone. `category` is
    * NULL/1 for furniture and 3 for a poster, whose `tile` is then the WALL ref
@@ -700,6 +728,8 @@ export interface RoomItem {
   pair?: ItemPair;
   /** "Let guests move this item". */
   guestMove?: boolean;
+  /** A gift's saved greeting (`gift_greetings.id`); undefined until written. */
+  giftId?: number;
 }
 
 /** Which teleporter pair an item belongs to, and which half of it. */
@@ -713,6 +743,10 @@ function rowPair(row: Record<string, unknown>): ItemPair | undefined {
   return { id: Number(row.pair_id), half: Number(row.pair_half) === 1 ? 1 : 0 };
 }
 
+function rowGift(row: Record<string, unknown>): number | undefined {
+  return row.gift_id === null || row.gift_id === undefined ? undefined : Number(row.gift_id);
+}
+
 function rowToRoomItem(row: Record<string, unknown>): RoomItem {
   return {
     ref: Number(row.ref),
@@ -724,6 +758,7 @@ function rowToRoomItem(row: Record<string, unknown>): RoomItem {
     state: Number(row.state),
     pair: rowPair(row),
     guestMove: Number(row.guest_move ?? 0) === 1,
+    giftId: rowGift(row),
   };
 }
 
@@ -794,6 +829,17 @@ export function addPairedItem(ownerId: number, typeCode: number, category: numbe
   ).run(ownerId, typeCode, category, now(), pair.id, pair.half);
 }
 
+/**
+ * Put a piece of room furniture back in an inventory, keeping what travels with
+ * it: a teleporter half its pairing, a gift its greeting. Plain furniture is an
+ * ordinary new row.
+ */
+export function returnToInventory(ownerId: number, item: { typeCode: number; pair?: ItemPair; giftId?: number }): void {
+  db.prepare(
+    "INSERT INTO items (owner_id, type_code, category, created_at, pair_id, pair_half, gift_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).run(ownerId, item.typeCode, ITEM_CATEGORY.items, now(), item.pair?.id ?? null, item.pair?.half ?? null, item.giftId ?? null);
+}
+
 export function getRoomItems(room: string): RoomItem[] {
   return (
     db.prepare(`SELECT * FROM room_items WHERE room = ? AND ${FURNITURE_ROWS} ${STACK_ORDER}`).all(room) as Array<
@@ -810,15 +856,86 @@ export function placeRoomItem(
   dir: number,
   state = 0,
   pair?: ItemPair,
+  giftId?: number,
 ): RoomItem {
   const info = db
     .prepare(
-      `INSERT INTO room_items (room, owner_id, type_code, tile, dir, state, placed_at, pair_id, pair_half, stack_seq)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${NEXT_STACK_SEQ})`,
+      `INSERT INTO room_items (room, owner_id, type_code, tile, dir, state, placed_at, pair_id, pair_half, gift_id, stack_seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${NEXT_STACK_SEQ})`,
     )
-    .run(room, ownerId, typeCode, tile, dir, state, now(), pair?.id ?? null, pair?.half ?? null);
+    .run(room, ownerId, typeCode, tile, dir, state, now(), pair?.id ?? null, pair?.half ?? null, giftId ?? null);
   const ref = Number(info.lastInsertRowid);
-  return { ref, room, ownerId, typeCode, tile, dir, state, pair };
+  return { ref, room, ownerId, typeCode, tile, dir, state, pair, giftId };
+}
+
+/* ---------------------------------------------------------------------- gifts */
+
+/** A gift's saved greeting, as `2931 DisplayGiftMessage` sends it. */
+export interface GiftGreeting {
+  id: number;
+  /** 1-4: `giftcard.N` / `vmk_gift_layout_N` — Donald, Mickey, Holiday 1, Holiday 2. */
+  background: number;
+  headline: string;
+  body: string;
+  senderId: number | null;
+  senderName: string;
+  savedAt: number;
+}
+
+export function getGiftGreeting(id: number): GiftGreeting | undefined {
+  const row = db.prepare("SELECT * FROM gift_greetings WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  if (!row) return undefined;
+  return {
+    id: Number(row.id),
+    background: Number(row.background),
+    headline: String(row.headline),
+    body: String(row.body),
+    senderId: row.sender_id === null ? null : Number(row.sender_id),
+    senderName: String(row.sender_name),
+    savedAt: Number(row.saved_at),
+  };
+}
+
+/**
+ * Write a gift's greeting — once. The gift row is claimed with
+ * `gift_id IS NULL` in the same transaction, so a replayed or racing save can
+ * never overwrite a greeting already written ("Once a greeting is saved, it
+ * cannot be changed again"). `where` names the row: an inventory row the
+ * writer owns, or a placed item the writer owns. Returns false if refused.
+ */
+export function saveGiftGreeting(
+  where: { table: "items"; id: number; ownerId: number } | { table: "room_items"; ref: number; ownerId: number },
+  greeting: Omit<GiftGreeting, "id" | "savedAt">,
+): boolean {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const at = now();
+    const id = Number(
+      db
+        .prepare(
+          "INSERT INTO gift_greetings (background, headline, body, sender_id, sender_name, saved_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(greeting.background, greeting.headline, greeting.body, greeting.senderId, greeting.senderName, at)
+        .lastInsertRowid,
+    );
+    const claimed =
+      where.table === "items"
+        ? db
+            .prepare("UPDATE items SET gift_id = ? WHERE id = ? AND owner_id = ? AND gift_id IS NULL")
+            .run(id, where.id, where.ownerId).changes
+        : db
+            .prepare("UPDATE room_items SET gift_id = ? WHERE ref = ? AND owner_id = ? AND gift_id IS NULL")
+            .run(id, where.ref, where.ownerId).changes;
+    if (Number(claimed) === 0) {
+      db.exec("ROLLBACK");
+      return false;
+    }
+    db.exec("COMMIT");
+    return true;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
 }
 
 /** A configurable item's settings, as the key/value strings the wire uses. */
@@ -1195,6 +1312,8 @@ export interface OwnedItem {
   category: number;
   /** Teleporter pair, when this row is one half of one. */
   pair?: ItemPair;
+  /** A gift's saved greeting (`gift_greetings.id`); undefined until written. */
+  giftId?: number;
   /** A pin on the lanyard. */
   worn?: boolean;
   /** A magic pin's stars (1-5); undefined on anything else. */
@@ -1467,6 +1586,7 @@ export function peekOwnedItem(id: number, ownerId: number): OwnedItem | undefine
     typeCode: Number(row.type_code),
     category: Number(row.category),
     pair: rowPair(row),
+    giftId: rowGift(row),
     worn: Number(row.worn ?? 0) === 1,
     level: row.level === null || row.level === undefined ? undefined : Number(row.level),
   };
@@ -1484,6 +1604,7 @@ export function takeOwnedItem(id: number, ownerId: number): OwnedItem | undefine
     typeCode: Number(row.type_code),
     category: Number(row.category),
     pair: rowPair(row),
+    giftId: rowGift(row),
     worn: Number(row.worn ?? 0) === 1,
     level: row.level === null || row.level === undefined ? undefined : Number(row.level),
   };
@@ -1501,6 +1622,7 @@ export function getOwnedItem(id: number, ownerId: number): OwnedItem | undefined
     typeCode: Number(row.type_code),
     category: Number(row.category),
     pair: rowPair(row),
+    giftId: rowGift(row),
     worn: Number(row.worn ?? 0) === 1,
     level: row.level === null || row.level === undefined ? undefined : Number(row.level),
   };
@@ -1551,6 +1673,7 @@ export function getOwnedItems(ownerId: number, category?: number): OwnedItem[] {
     typeCode: Number(row.type_code),
     category: Number(row.category),
     pair: rowPair(row),
+    giftId: rowGift(row),
     worn: Number(row.worn ?? 0) === 1,
     level: row.level === null || row.level === undefined ? undefined : Number(row.level),
   }));
