@@ -1296,6 +1296,12 @@ const STREET_MIXER_LOBBY = 42;
 /** The Jungle Cruise: the Dock (preshow, sign-up) and the game it launches (jungle-cruise.ts). */
 const JC_DOCK_ROOM = 11;
 const JC_GAME_ROOM = 1102;
+/**
+ * The rooms the river runs past, by stage theme: each loads
+ * `vmk_junglecruise_boat` and a handler whose `NewBoat` sails a player's boat
+ * along its `<theme>.stage1` spline. Safari has no room.
+ */
+const JC_THEME_ROOMS: Record<string, number> = { dock: JC_DOCK_ROOM, cambodian: 6, tiki: 7, indy: 8, tent: 9 };
 /** Door IDs of the Monorail's mixer booth (`CLASS exit NAME "mixer"`, refs 90/109/110). */
 const TRAIN_MIXER_DOORS = [20, 21, 22];
 /** Just outside the booth: the `mixer_queue` tiles. */
@@ -7290,19 +7296,27 @@ function createVmkSession(
           `+${reward.credits} credits${reward.posters.length ? ` +poster ${reward.posters.join(",")}` : ""}` +
           `${reward.first ? " (first play)" : ""}`,
       );
+    }, (theme, index) => {
+      // Stage 0 is the Dock's own departure, sent at sign-up (launchDockBoat).
+      const room = JC_THEME_ROOMS[theme];
+      if (index > 0 && room !== undefined) launchBoat(room);
     });
     jcGame = game;
     game.begin();
   };
 
   /**
-   * The Dock's departing boats (`CDockBoatsInterface.NewBoat`): everyone else
-   * on the Dock sees this skipper sail off. `2791` entry: ref, type, state,
-   * age, then int params `[boatColour, figure...]` and no strings.
+   * The river's passing boats (`CDockBoatsInterface.NewBoat` on the Dock, the
+   * same `NewBoat` in the Cambodian/Tiki/Indy/Tent handlers): everyone in that
+   * room sees this skipper sail through. `2791` entry: ref, type, state, age,
+   * then int params `[boatColour, figure...]` and no strings. One colour per
+   * game, picked at the Dock.
    */
-  const launchDockBoat = (): void => {
+  let jcBoatColour = 1;
+  const launchBoat = (roomCode: number): void => {
     const figure = myFigure();
-    if (!figure || !currentRoomName || !live) return;
+    const roomName = ROOM_CODES.get(roomCode);
+    if (!figure || !roomName || !live) return;
     const params: OutgoingParam[] = [
       { int: 1 },
       { int: live.userId },
@@ -7310,13 +7324,17 @@ function createVmkSession(
       { int: 0 },
       { int: 0 },
       { int: 1 + figure.length },
-      { int: 1 + Math.floor(Math.random() * 4) },
+      { int: jcBoatColour },
       ...figure.map((v) => ({ int: v })),
       { int: 0 },
     ];
-    for (const occupant of occupantsOf(currentRoomName)) {
+    for (const occupant of occupantsOf(roomName)) {
       if (occupant.userId !== live.userId) occupant.send(MSG.ROOM_ANIMATION_LIST, params, undefined);
     }
+  };
+  const launchDockBoat = (): void => {
+    jcBoatColour = 1 + Math.floor(Math.random() * 4);
+    launchBoat(JC_DOCK_ROOM);
   };
 
   /**
