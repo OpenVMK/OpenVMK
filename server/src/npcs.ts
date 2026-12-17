@@ -22,7 +22,7 @@
  * Forums thread preserved the real ones they are used as-is; the rest are
  * written in character. `%name%` becomes the player's name.
  */
-import { claimNpcReward, getPotcProgress, NPC_COOLDOWN_MS, unlockPotcLevel3 } from "./db.js";
+import { backfillNpcPins, claimNpcReward, getPotcProgress, NPC_COOLDOWN_MS, unlockPotcLevel3 } from "./db.js";
 
 /**
  * Pirates of the Caribbean level 3: "As soon as you've won 10 games at Level
@@ -267,10 +267,31 @@ export interface NpcVisit {
   firstVisit: boolean;
   /** ms until the next reward, when `credits` is 0. */
   waitMs: number;
+  /** The pin given by this (first) visit, if any. */
+  pinGiven?: number;
 }
 
 const FIRST_VISIT_CREDITS = 40;
 const REPEAT_VISIT_CREDITS = 20;
+
+/**
+ * The pin each NPC gives on the first visit (the wiki's NPC list; the ghosts
+ * and the Gator Waiter have none). Pin art is `item_<code>` in the shared pin
+ * cast 6453b36a.
+ */
+export const NPC_PINS: ReadonlyMap<number, number> = new Map([
+  [4001, 2024], // Maleficent the Dragon
+  [4002, 2025], // Shrunken Ned
+  [4003, 2021], // The Yeti
+  [4004, 2022], // Captain Blackheart
+  [4005, 2023], // Esmeralda the Fortuneteller
+]);
+
+// Players who found these NPCs before their pins were given get them now.
+{
+  const given = backfillNpcPins(NPC_PINS);
+  if (given > 0) console.log(`[npcs] backfilled ${given} NPC pin(s) for earlier first visits`);
+}
 
 /** Someone double-clicked an NPC: pick a line and settle the reward. */
 export function visitNpc(npc: Npc, userId: number, playerName: string): NpcVisit {
@@ -278,7 +299,7 @@ export function visitNpc(npc: Npc, userId: number, playerName: string): NpcVisit
   if (npc.code === BLACKHEART && getPotcProgress(userId).wins[1] >= POTC_LEVEL3_WINS && unlockPotcLevel3(userId)) {
     line = BLACKHEART_UNLOCK_LINE.replace(/%name%/g, playerName);
   }
-  const claim = claimNpcReward(userId, npc.code, FIRST_VISIT_CREDITS, REPEAT_VISIT_CREDITS);
+  const claim = claimNpcReward(userId, npc.code, FIRST_VISIT_CREDITS, REPEAT_VISIT_CREDITS, NPC_PINS.get(npc.code));
   return { line, ...claim };
 }
 

@@ -295,9 +295,25 @@ db.exec(`
     npc_code    INTEGER NOT NULL,
     first_at    INTEGER NOT NULL,
     rewarded_at INTEGER NOT NULL,
+    pin_at      INTEGER,
     PRIMARY KEY (user_id, npc_code)
   );
 `);
+
+{
+  // `pin_at`: when the NPC's pin was given (first visit). NULL = never given —
+  // which is what the backfill in `backfillNpcPins` looks for, so a pin the
+  // player later trades away is never handed out again.
+  const columns = db.prepare("PRAGMA table_info(npc_visits)").all() as Array<{ name: string }>;
+  if (columns.length > 0 && !columns.some((c) => String(c.name) === "pin_at")) {
+    try {
+      db.exec("ALTER TABLE npc_visits ADD COLUMN pin_at INTEGER");
+      logMigration("[db] npc_visits: added missing column pin_at");
+    } catch {
+      /* added concurrently by the other server — nothing to do */
+    }
+  }
+}
 
 {
   // Staff-featured guest rooms: the Popular tab's first list, drawn with the
@@ -1836,14 +1852,16 @@ export const NPC_COOLDOWN_MS = 12 * 60 * 60 * 1000;
  * Settle an NPC visit: `first` credits on the very first visit, `repeat` if
  * the last reward was at least 12 hours ago, otherwise nothing. Records the
  * reward and credits the player in the same step, so a double-click (which
- * sends 584 twice) cannot claim twice.
+ * sends 584 twice) cannot claim twice. The first visit also gives the NPC's
+ * `pin`, when it has one (`pinGiven`).
  */
 export function claimNpcReward(
   userId: number,
   npcCode: number,
   first: number,
   repeat: number,
-): { credits: number; firstVisit: boolean; waitMs: number } {
+  pin?: number,
+): { credits: number; firstVisit: boolean; waitMs: number; pinGiven?: number } {
   const row = db
     .prepare("SELECT rewarded_at FROM npc_visits WHERE user_id = ? AND npc_code = ?")
     .get(userId, npcCode) as { rewarded_at?: number } | undefined;
@@ -1851,12 +1869,17 @@ export function claimNpcReward(
   let credits = 0;
   let firstVisit = false;
   let waitMs = 0;
+  let pinGiven: number | undefined;
   if (row?.rewarded_at === undefined) {
     firstVisit = true;
     credits = first;
     db.prepare(
-      "INSERT INTO npc_visits (user_id, npc_code, first_at, rewarded_at) VALUES (?, ?, ?, ?)",
-    ).run(userId, npcCode, t, t);
+      "INSERT INTO npc_visits (user_id, npc_code, first_at, rewarded_at, pin_at) VALUES (?, ?, ?, ?, ?)",
+    ).run(userId, npcCode, t, t, pin ? t : null);
+    if (pin) {
+      addItems(userId, [pin], ITEM_CATEGORY.pins);
+      pinGiven = pin;
+    }
   } else if (t - Number(row.rewarded_at) >= NPC_COOLDOWN_MS) {
     credits = repeat;
     db.prepare("UPDATE npc_visits SET rewarded_at = ? WHERE user_id = ? AND npc_code = ?").run(
@@ -1870,7 +1893,32 @@ export function claimNpcReward(
   if (credits > 0) {
     addCredits(userId, credits, `NPC Reward (${npcCode})`);
   }
-  return { credits, firstVisit, waitMs };
+  return { credits, firstVisit, waitMs, pinGiven };
+}
+
+/**
+ * Give the NPC pins to players who found those NPCs before the pins were
+ * wired in: every visit row for an NPC in `pins` with no `pin_at`. Marks each
+ * row as it goes, so it runs once per row however often the server starts, and
+ * the claim (`pin_at IS NULL` → set) is what stops two processes both giving
+ * it. Returns how many pins were given.
+ */
+export function backfillNpcPins(pins: ReadonlyMap<number, number>): number {
+  const rows = db
+    .prepare("SELECT user_id, npc_code FROM npc_visits WHERE pin_at IS NULL")
+    .all() as Array<{ user_id: number; npc_code: number }>;
+  const claim = db.prepare(
+    "UPDATE npc_visits SET pin_at = ? WHERE user_id = ? AND npc_code = ? AND pin_at IS NULL",
+  );
+  let given = 0;
+  for (const row of rows) {
+    const pin = pins.get(Number(row.npc_code));
+    if (!pin) continue;
+    if (Number(claim.run(now(), row.user_id, row.npc_code).changes) === 0) continue;
+    addItems(Number(row.user_id), [pin], ITEM_CATEGORY.pins);
+    given++;
+  }
+  return given;
 }
 
 /** Feature or un-feature a guest room (staff). */

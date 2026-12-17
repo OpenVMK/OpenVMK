@@ -8632,12 +8632,14 @@ function createVmkSession(
         // `2710 [int itemCode, str message]` — the "<Name> Found!" dialog.
         send(MSG.NPC_CLICKED, [{ int: npc.code }, { str: wireText(dialog) }], `NpcClicked ${npc.code}`);
         quests?.npcVisited(npc.code);
+        if (visit.pinGiven) queueItemList(1);
         if (visit.credits > 0) {
           sendCredits();
+          const pin = visit.pinGiven ? ` and the ${itemName(visit.pinGiven) ?? npc.name} pin` : "";
           sendStaffMessage(
             live.userId,
             visit.firstVisit
-              ? `You found ${npc.name} for the first time! You've been awarded ${visit.credits} credits.`
+              ? `You found ${npc.name} for the first time! You've been awarded ${visit.credits} credits${pin}.`
               : `You visited ${npc.name} again! You've been awarded ${visit.credits} credits.`,
             // No flash: the NPC's own dialog is up; the Mail icon pulses instead.
             false,
@@ -8645,7 +8647,8 @@ function createVmkSession(
         }
         console.log(
           `[${label}] ${characterName} found ${npc.name} (${npc.code}): ` +
-            `${visit.credits > 0 ? `+${visit.credits} credits${visit.firstVisit ? " (first visit)" : ""}` : `no credits, ${hours}h to wait`}`,
+            `${visit.credits > 0 ? `+${visit.credits} credits${visit.firstVisit ? " (first visit)" : ""}` : `no credits, ${hours}h to wait`}` +
+            (visit.pinGiven ? `, +pin ${visit.pinGiven}` : ""),
         );
         return;
       }
