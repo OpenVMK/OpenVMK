@@ -553,7 +553,8 @@ db.exec(`
    */
   const columns = db.prepare("PRAGMA table_info(room_items)").all() as Array<{ name: string }>;
   // `guest_move`: the owner's "Let guests move this item" (813). NULL/0 = no.
-  for (const col of ["category", "pos_x", "pos_y", "pos_z", "guest_move"]) {
+  // `stack_seq`: stack order on a tile, see `NEXT_STACK_SEQ`.
+  for (const col of ["category", "pos_x", "pos_y", "pos_z", "guest_move", "stack_seq"]) {
     if (columns.length > 0 && !columns.some((c) => String(c.name) === col)) {
       try {
         db.exec(`ALTER TABLE room_items ADD COLUMN ${col} INTEGER`);
@@ -580,6 +581,21 @@ db.exec(`
     }
   }
 }
+
+/**
+ * Stack order is the order items last LANDED on their tile, not the order they
+ * were placed. The client's `_UpdateElement` does `RemFromStack` and then
+ * `SetToTileStack` on top of the destination tile for every move AND rotate,
+ * so the item last touched is the top of its pile. Ordering the room load by
+ * `ref` instead flipped a chair moved onto a newer crate: on screen the chair
+ * sat on top, and after a reload the crate did.
+ *
+ * Rows from before the column existed fall back to their ref, which was the
+ * old order. Global rather than per room, so it never needs a room lookup and
+ * both servers can bump it atomically in one statement.
+ */
+const NEXT_STACK_SEQ = "(SELECT COALESCE(MAX(COALESCE(stack_seq, ref)), 0) + 1 FROM room_items)";
+const STACK_ORDER = "ORDER BY COALESCE(stack_seq, ref), ref";
 
 /** `room_items.category` for a poster hung on a wall. */
 const POSTER_CATEGORY = 3;
@@ -780,7 +796,7 @@ export function addPairedItem(ownerId: number, typeCode: number, category: numbe
 
 export function getRoomItems(room: string): RoomItem[] {
   return (
-    db.prepare(`SELECT * FROM room_items WHERE room = ? AND ${FURNITURE_ROWS} ORDER BY ref`).all(room) as Array<
+    db.prepare(`SELECT * FROM room_items WHERE room = ? AND ${FURNITURE_ROWS} ${STACK_ORDER}`).all(room) as Array<
       Record<string, unknown>
     >
   ).map(rowToRoomItem);
@@ -797,8 +813,8 @@ export function placeRoomItem(
 ): RoomItem {
   const info = db
     .prepare(
-      `INSERT INTO room_items (room, owner_id, type_code, tile, dir, state, placed_at, pair_id, pair_half)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO room_items (room, owner_id, type_code, tile, dir, state, placed_at, pair_id, pair_half, stack_seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${NEXT_STACK_SEQ})`,
     )
     .run(room, ownerId, typeCode, tile, dir, state, now(), pair?.id ?? null, pair?.half ?? null);
   const ref = Number(info.lastInsertRowid);
@@ -834,10 +850,16 @@ export function setRoomItemState(ref: number, state: number): boolean {
   );
 }
 
-/** Move an item within its room. Returns false if the ref is unknown. */
+/**
+ * Move or rotate an item within its room. Either one puts it on top of its
+ * tile's stack, as the client does (`NEXT_STACK_SEQ`). Returns false if the
+ * ref is unknown.
+ */
 export function moveRoomItem(ref: number, tile: number, dir: number): boolean {
   return (
-    db.prepare("UPDATE room_items SET tile = ?, dir = ? WHERE ref = ?").run(tile, dir, ref)
+    db
+      .prepare(`UPDATE room_items SET tile = ?, dir = ?, stack_seq = ${NEXT_STACK_SEQ} WHERE ref = ?`)
+      .run(tile, dir, ref)
       .changes > 0
   );
 }

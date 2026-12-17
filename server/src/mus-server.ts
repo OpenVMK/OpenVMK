@@ -1718,9 +1718,10 @@ function furnitureTiles(room: string | undefined, geometry: string | undefined, 
  * not the pile underneath it. A walkable platform over a solid crate is
  * walkable; the crate below is irrelevant once something sits on it.
  *
- * Stack order is placement order, which is ref order: `room_items.ref` is an
- * autoincrement, so a later ref sits higher. That mirrors the client, where the
- * newest item is the one appended to the tile's children.
+ * Stack order is the order items last landed on their tile — placed, moved or
+ * rotated — which `getRoomItems` returns already (`room_items.stack_seq`). That
+ * mirrors the client, where the item last touched is appended to the tile's
+ * children. NOT ref order: a chair moved onto a newer crate is on top.
  */
 function surfaceOf(
   room: string | undefined,
@@ -1729,8 +1730,8 @@ function surfaceOf(
 ): Map<number, FurniBlock> {
   const top = new Map<number, FurniBlock>();
   if (!room) return top;
-  // Ascending ref = ascending stack, so later writes win.
-  for (const item of getRoomItems(room).sort((a, b) => a.ref - b.ref)) {
+  // Bottom of the stack first, so later writes win.
+  for (const item of getRoomItems(room)) {
     // A turnstile blocks or admits according to its STATE, and the furnimap
     // cannot express that: WLK is per facing, never per state. Its two blocks
     // are the post and the lane beside it, and the lane is already WLK="1" in
@@ -5416,8 +5417,8 @@ function createVmkSession(
     let seatStack = seat && SEAT_HEIGHT_MODE === "height" ? 1 : 0;
     if (legs >= 5 && legs <= 13 && currentRoomName) {
       const under = getRoomItems(currentRoomName)
-        .filter((i) => coveredTiles(currentGeometryRoom, i.tile, i.typeCode, i.dir).has(tile))
-        .sort((a, b) => a.ref - b.ref);
+        // Already bottom-to-top (stack order, see `surfaceOf`).
+        .filter((i) => coveredTiles(currentGeometryRoom, i.tile, i.typeCode, i.dir).has(tile));
       for (let level = under.length; level > 0; level--) {
         const piece = under[level - 1];
         if (isRideTrack(piece.typeCode) || isRideStart(piece.typeCode)) {
