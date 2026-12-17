@@ -1299,9 +1299,10 @@ const JC_GAME_ROOM = 1102;
 /**
  * The rooms the river runs past, by stage theme: each loads
  * `vmk_junglecruise_boat` and a handler whose `NewBoat` sails a player's boat
- * along its `<theme>.stage1` spline. Safari has no room.
+ * along its `<theme>.stage1` spline. Disney's config never gave safari (10)
+ * the boat and stage casts; ours does, so it sails there too.
  */
-const JC_THEME_ROOMS: Record<string, number> = { dock: JC_DOCK_ROOM, cambodian: 6, tiki: 7, indy: 8, tent: 9 };
+const JC_THEME_ROOMS: Record<string, number> = { dock: JC_DOCK_ROOM, cambodian: 6, tiki: 7, indy: 8, tent: 9, safari: 10 };
 /** Door IDs of the Monorail's mixer booth (`CLASS exit NAME "mixer"`, refs 90/109/110). */
 const TRAIN_MIXER_DOORS = [20, 21, 22];
 /** Just outside the booth: the `mixer_queue` tiles. */
@@ -7307,7 +7308,7 @@ function createVmkSession(
 
   /**
    * The river's passing boats (`CDockBoatsInterface.NewBoat` on the Dock, the
-   * same `NewBoat` in the Cambodian/Tiki/Indy/Tent handlers): everyone in that
+   * same `NewBoat` in the Cambodian/Tiki/Indy/Tent/Safari handlers): everyone in that
    * room sees this skipper sail through. `2791` entry: ref, type, state, age,
    * then int params `[boatColour, figure...]` and no strings. One colour per
    * game, picked at the Dock.
