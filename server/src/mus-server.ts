@@ -147,6 +147,7 @@ import {
   NO_ENCRYPTION_KEY,
   type NavigatorNode,
   decodeToInt,
+  encodeToInt,
   decodeString,
   navigationNodeInfoParams,
   type OutgoingParam,
@@ -184,6 +185,7 @@ import { seedPublicFurni } from "./public-furni.js";
 import {
   FW_LOBBY_ROOM,
   fwAction,
+  fwInMatch,
   fwLobbyEnter,
   fwLobbyLeave,
   fwRoomStart,
@@ -192,11 +194,11 @@ import {
   type FwPlayer,
 } from "./fireworks.js";
 import {
-  POTC_LOBBY_ROOM, isPotcLobby, potcAction, potcLobbyCommand, potcLobbyEnter, potcLobbyLeave, potcRoomStart, potcStageLoaded,
+  POTC_LOBBY_ROOM, isPotcLobby, potcAction, potcInMatch, potcLobbyCommand, potcLobbyEnter, potcLobbyLeave, potcRoomStart, potcStageLoaded,
   type PotcPlayer,
 } from "./pirates.js";
 import {
-  HM_LOBBY_ROOM, hmAction, hmHighScores, hmLobbyCommand, hmLobbyEnter, hmLobbyLeave, hmRoomStart, hmStageLoaded,
+  HM_LOBBY_ROOM, hmAction, hmHighScores, hmInMatch, hmLobbyCommand, hmLobbyEnter, hmLobbyLeave, hmRoomStart, hmStageLoaded,
   type HmPlayer,
 } from "./haunted-mansion.js";
 import { deHoliday, seasonCastKey, seasonFromEnv, seasonalCasts } from "./seasons.js";
@@ -255,6 +257,22 @@ import {
   roomFreed,
   takeFastPass,
 } from "./room-entry-queue.js";
+import {
+  CHECKERS_PIN,
+  CHECKERS_ROOM,
+  CHECKERS_ROOM_CODE,
+  castCheckersTrick,
+  challengeToCheckers,
+  checkersCommand,
+  checkersRoomLeft,
+  checkersRoomReady,
+  checkersSeatLeft,
+  checkersSeatLocked,
+  checkersSeatRefusal,
+  configureCheckers,
+  isCheckersBoard,
+  type CheckersConnection,
+} from "./checkers.js";
 import { isSingleUsePin, magicOf, magicTiming, startingLevel, TREASURE_FOUND_EFFECT } from "./magic-pins.js";
 import { itemName } from "./catalog.js";
 import {
@@ -728,10 +746,7 @@ const BLOCKED_ROOMS = new Map<number, string>([
   // 1002 and 1003 were listed with it but have no room config at all.)
   // (1104, the Haunted Mansion lobby, is OPEN — haunted-mansion.ts.)
   // (11, the Dock, and 1102, the Jungle Cruise game, are OPEN — jungle-cruise.ts.)
-  // The Magic Shop and its checkers room. They share a space cast, and the shop
-  // is the only way through to the game, so they close together.
-  [1108, "The Main Street Magic Shop"],
-  [1109, "Magic Shop Checkers"],
+  // (1108 and 1109, the Magic Shop and its checkers room, are OPEN — checkers.ts.)
   // 42 is the lobby, 1103 the game. ⚠ 1103 also catches the client's hardcoded
   // `GoToMusicMixerGame`, which sends space id 21 — `SPACE_ID_TO_ROOM` resolves
   // that to 1103 BEFORE this check runs, so that shortcut is covered too.
@@ -1059,6 +1074,8 @@ interface LiveConnection {
   roomCode: () => number | undefined;
   /** Staff move (Housekeeping "Send to room" / "Bring"): a public room or a guest room. */
   goTo: (where: { roomCode?: number; guestRoom?: GuestRoom }) => void;
+  /** What the Magic Shop Checkers table needs of this player (checkers.ts). */
+  checkers: CheckersConnection["checkers"];
 }
 
 /**
@@ -1802,6 +1819,8 @@ function leaveRoom(room: string | undefined, userId: number): void {
   }
   // Left (or dropped) while on the Steamboat stage: lights and screen off.
   releasePodium(room, userId);
+  // Leaving the checkers table ends your game there.
+  checkersRoomLeft(room, userId);
   // ...and out of any queue line, so the people behind move up.
   leaveQueue(room, userId);
   // A place came free: the full-room line (room-entry-queue.ts) gets it.
@@ -3067,6 +3086,16 @@ function announcePrize(userId: number, given: Dispensed): void {
   sendStaffMessage(userId, given.message);
 }
 
+configureCheckers({
+  roomCapacity: ROOM_MAX_USERS,
+  occupants: occupantsOf,
+  connection: (userId) => liveByUser.get(userId),
+  look: (userId) => {
+    const outfit = getOutfit(userId);
+    return { sex: outfit?.sex ?? 0, figure: outfit?.figure ?? [], slogan: sloganTextFor(userId) };
+  },
+});
+
 configureEntryQueue({
   capacity: ROOM_MAX_USERS,
   population: (room) => visibleCount(room),
@@ -3519,6 +3548,8 @@ function createVmkSession(
   let trainId = 0;
   /** Set by boarding: the train to ride. Consumed by `enterRoom`. */
   let pendingTrain: number | null = null;
+  /** The checkers table the next entry into its room is for (an occupancy key). */
+  let pendingCheckersTable: string | null = null;
   /** Where CloseMixer returns to: the Street Party lobby, or the train (and which). */
   let mixerReturn: { code: number; train?: number } | null = null;
   /** This player's performance on a music stage: the picker or the song, timed. */
@@ -5089,6 +5120,9 @@ function createVmkSession(
       `AdminMessage alert (blocked: ${blocked})`,
     );
 
+  const staffAlert = (text: string) =>
+    send(MSG.ADMIN_MESSAGE, [{ str: wireText(text) }, { int: 3 }], "AdminMessage alert");
+
   /** A guest room's prize dispenser (room-prizes.ts) for this player entering or leaving it. */
   const dispensePrize = (roomId: number, event: "enter" | "exit"): void => {
     if (!live) return;
@@ -5180,6 +5214,9 @@ function createVmkSession(
     // The Jungle Cruise is one boat per player: nobody else is on your river.
     if (!guestRoom && roomCode === JC_GAME_ROOM) currentRoomName = `jc#${live ? live.userId : 1}`;
     if (!guestRoom && isDarkRideScene(roomCode)) currentRoomName = darkRideSceneKey(roomCode);
+    // A checkers challenge may open an extra table: the same room, its own bucket.
+    if (!guestRoom && roomCode === CHECKERS_ROOM_CODE) currentRoomName = pendingCheckersTable ?? CHECKERS_ROOM;
+    pendingCheckersTable = null;
     if (darkRide && !(isDarkRideScene(roomCode) && roomCode === darkRide.scene)) {
       clearTimeout(darkRide.timer);
       darkRide = null;
@@ -6444,6 +6481,14 @@ function createVmkSession(
 
   const castPin = (pinId: number): boolean => {
     const wornPin = live ? getWornPins(live.userId).find((p) => p.id === pinId) : undefined;
+    const trick = wornPin ? magicOf(wornPin.typeCode)?.checkersTrick : undefined;
+    if (live && trick) {
+      // The pin is used up when the trick is done, not here: see castCheckersTrick.
+      const why = !checkersSeatLocked(live.userId) ? 4539 : (magicReadyAt.get(pinId) ?? 0) > Date.now() ? 4522 : 0;
+      if (!why) return castCheckersTrick(live.userId, trick, pinId);
+      send(MSG.GENERIC_ERROR, [{ int: why }], `GenericError ${why} (checkers trick)`);
+      return false;
+    }
     if (wornPin && magicOf(wornPin.typeCode)?.sword) return drawSword(pinId);
     const treasure = wornPin ? magicOf(wornPin.typeCode)?.treasure : undefined;
     if (wornPin && treasure) return openChest(pinId, treasure);
@@ -7511,6 +7556,23 @@ function createVmkSession(
           if (where.guestRoom) enterGuestRoom(where.guestRoom);
           else if (where.roomCode !== undefined) enterRoom(where.roomCode);
         },
+        checkers: {
+          enterTable: (table) => {
+            stopWalking();
+            pendingCheckersTable = table;
+            takeExit({ tiles: [], label: "Magic Shop Checkers table", to: CHECKERS_ROOM_CODE });
+            pendingCheckersTable = null; // in case the exit did not open
+          },
+          walkTo: (tile) => handleMessage(CMD.ROOM_MOVE, encodeToInt(tile)),
+          standUp: (seat) => placeNear(seat.line[0]),
+          usePin: (pinId) => startMagic(pinId) !== null,
+          busy: () =>
+            !currentRoomName ? "not in a room"
+            : darkRide || Date.now() < ridingUntil ? "on a ride"
+            : jcGame || hmInMatch(account.id) || potcInMatch(account.id) || fwInMatch(account.id) ? "in a minigame"
+            : tradeOf.has(account.id) ? "trading"
+            : "",
+        },
       };
       claimUserConnection(live);
       loginLogId = logLogin(account.id, "game", ipOf(remote), fields[2] ?? "");
@@ -8218,6 +8280,7 @@ function createVmkSession(
       // Quests: a room-visit task, and the findable items lying in this room
       // (the client dropped the last room's on room_leave).
       quests?.roomReady();
+      if (live && currentRoomName) checkersRoomReady(currentRoomName, live.userId);
       if (roomNpcs.length > 0 && currentRoomName && currentRoomCode !== undefined) {
         // `2791`: each NPC's current animation — resting (state 0) on arrival;
         // a ghost mid-visit joins its loop `age` ms in.
@@ -8577,6 +8640,10 @@ function createVmkSession(
         const pin = getWornPins(whose).slice(0, MAX_WORN_PINS)[itemRef];
         if (!pin) {
           console.log(`[${label}] item details for lanyard slot ${itemRef} of ${whose}: no such pin`);
+          return;
+        }
+        if (pin.typeCode === CHECKERS_PIN && live && whose !== live.userId) {
+          challengeToCheckers(live.userId, whose);
           return;
         }
         const owner = getUserById(whose);
@@ -9345,6 +9412,19 @@ function createVmkSession(
       } else {
         console.log(`[${label}] VMK Central ad ${which} clicked — nothing to open`);
       }
+      return;
+    }
+
+    // ---- MAGIC SHOP CHECKERS (checkers.ts): the casual-game commands, 950-957.
+    if (command >= CMD.TURN_GAME_ACTION && command <= CMD.GET_PLAYER_DETAILS) {
+      if (!live) return;
+      const args: number[] = [];
+      for (let at = 0; at < body.length && args.length < 16; ) {
+        const { value, next } = decodeToInt(body, at);
+        args.push(value);
+        at = next;
+      }
+      checkersCommand(live.userId, command, args);
       return;
     }
 
@@ -10274,6 +10354,7 @@ function createVmkSession(
       const ref = live ? live.userId : 1;
       // Mid-ride the ride owns the avatar; the rider cannot walk off the car.
       if (Date.now() < ridingUntil) return;
+      if (isCheckersBoard(currentRoomName, target)) return;
 
       // In a queue line, the line owns the avatar (see room-queues.ts). A click
       // on the line does nothing; on stage, any click steps down early; waiting,
@@ -10284,7 +10365,9 @@ function createVmkSession(
         if (inQueue.onStage && inQueue.def.holdUntilReleased) {
           // A rocket seat: free to get off while it boards, committed after.
           if (inQueue.def.gate === HUB_ROCKET_GATE && rocketPhase !== "hub-board") return;
+          if (checkersSeatLocked(live.userId)) return;
           leaveQueue(currentRoomName, live.userId);
+          checkersSeatLeft(currentRoomName, live.userId);
           placeNear(inQueue.def.line[0]);
           console.log(`[${label}] got off the ${inQueue.def.name} seat`);
         } else if (inQueue.onStage) {
@@ -10312,9 +10395,19 @@ function createVmkSession(
       }
       // Clicking anywhere on a line means "get in line": walk to its start.
       const clickedQueue = queueAt(currentGeometryRoom, target);
+      // Asked at the click, so nobody walks up to stand in the way of a line that
+      // is not for them, and again on arrival.
+      const refusedSeat = (): boolean => {
+        const refusal = clickedQueue && currentRoomName && live
+          ? checkersSeatRefusal(currentRoomName, live.userId, clickedQueue, ghosting)
+          : "";
+        if (refusal) staffAlert(refusal);
+        return refusal !== "";
+      };
+      if (refusedSeat()) return;
       if (clickedQueue) target = clickedQueue.line[0];
       const joinQueueHere = clickedQueue && currentRoomName
-        ? (() => { const room = currentRoomName; return () => joinQueue(room, clickedQueue, queueMember); })()
+        ? (() => { const room = currentRoomName; return () => { if (!refusedSeat()) joinQueue(room, clickedQueue, queueMember); }; })()
         : undefined;
       if (joinQueueHere && target === currentTile) {
         joinQueueHere();

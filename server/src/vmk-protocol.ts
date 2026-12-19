@@ -59,6 +59,34 @@ export const MSG = {
    * that listener never registers.
    */
   ADMIN_MESSAGE: 2240,
+  // ---- "casual games", `CCasualGameManager`: Magic Shop Checkers, game code 1.
+  // Layouts in checkers.ts.
+  /** `[int ref, int state]` — changes an element's picture and nothing else. */
+  ELEMENT_STATE: 2588,
+  /** `int code, int gameId, int n, n x (int ref, int level, int colour), int maxTricks, int turnSeconds, int isNew`. */
+  TURN_GAME_START: 2950,
+  /** `[int gameId, int winnerRef]` — 0 for a draw. */
+  TURN_GAME_END: 2951,
+  /** `int gameId, int event, ...` — see `EVENT` in checkers.ts. */
+  TURN_GAME_EVENT: 2952,
+  /** `[int gameId, int playerRef]`. */
+  TURN_GAME_NEXT_TURN: 2953,
+  /** `[int challengeId, int challengerRef, int level]` — the YES / NO window, 20 s. */
+  CHALLENGE: 2954,
+  /** `[int code, int challengedRef]`. */
+  CHALLENGE_SENT: 2955,
+  /** `int code, int n, n x (int table, int players, players x (str name, int level))`. */
+  CURRENT_GAMES_LIST: 2956,
+  /** `int code, int n, n x (int ref, str name, int level)`. */
+  CASUAL_HIGH_SCORES: 2957,
+  /** `int code, int gameId, int n, n x (str name, int sex, str signature, 12 x int figure)`. */
+  GAME_DETAILS: 2958,
+  /** `int code, str name, int sex, str signature, 12 x int figure`. */
+  PLAYER_DETAILS: 2959,
+  /** `[int code, int seconds]` — "New Game Starts in ...". */
+  NEXT_GAME_STARTING: 2960,
+  /** `[int code]`. */
+  NEXT_GAME_CANCELED: 2961,
   /** No body: `CHelpHandler.HelpReceivedOK` shows "your call for help was sent". */
   HELP_RECEIVED_OK: 2215,
   // From CRegistrationHandler.regMsgList (vmk_registration, fb72f4a9); see
@@ -1348,6 +1376,21 @@ export const CMD = {
   LOBBY_SEND_PARTICIPANT_DATA: 650,
   /** No body. */
   LOBBY_REQUEST_GAME_CONDITIONS: 651,
+  // ---- casual games (see MSG.TURN_GAME_START); all but 950 and 951 start with the game code
+  /** `int gameId, int action, int n, n x int`. */
+  TURN_GAME_ACTION: 950,
+  /** `[int challengeId, int challengerRef]` — YES; NO sends nothing. */
+  ACCEPT_CHALLENGE: 951,
+  PLAY_NOW: 952,
+  GET_ONGOING_GAMES: 953,
+  /** `[int code, int first, int last]`. */
+  GET_CASUAL_HIGH_SCORES: 954,
+  /** `[int code, int table]`. */
+  WATCH_GAME: 955,
+  /** `[int code, int table]`. */
+  GET_GAME_DETAILS: 956,
+  /** `[int code, int ref]`. */
+  GET_PLAYER_DETAILS: 957,
   /** `[int gameCode]` — 2 is Jungle Cruise. */
   GET_HIGH_SCORES: 660,
   /** `APIHighScore` for Haunted Mansion: `int gameCode (5), int indexType` (0 today, 1 week, 2 ever) → 2662. */

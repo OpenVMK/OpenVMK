@@ -101,7 +101,7 @@ These act directly on your local database (`data/vmk.db`), so only someone who c
 - [x] Pins, magic, and FastPasses
 - [x] Camera, photo album, and photo walls
 - [x] Staff admin panel and moderation (kicks, bans, staff alerts)
-- [x] Mini games: Pirates of the Caribbean, Haunted Mansion Ghost Chasers, Castle Fireworks Remixed, Jungle Cruise Photo Safari, Street Party Music Game
+- [x] Mini games: Pirates of the Caribbean, Haunted Mansion Ghost Chasers, Castle Fireworks Remixed, Jungle Cruise Photo Safari, Street Party Music Game, Magic Shop Checkers
 - [x] Haunted Mansion public rooms with NPC ghosts
 - [x] Quests and Hidden Mickeys
 - [x] TypeScript browser port of the original client: plays in a modern browser, no plugin
@@ -109,7 +109,6 @@ These act directly on your local database (`data/vmk.db`), so only someone who c
 
 **In progress**
 
-- [ ] Mini games: Magic Shop Checkers (the last one)
 - [ ] Docker deployment: a Compose setup ships with the release but is still early; reports welcome
 
 **Known issues**
@@ -139,7 +138,7 @@ The original Shockwave files (`.dcr` / `.cct` casts) are not included, but are *
 2. ~~Minimum viable server: login, walk into a room, chat~~
 3. ~~Persistence layer~~
 4. ~~Rooms, furniture, and inventory~~
-5. Mini games: five of six done, Checkers in progress
+5. ~~Mini games: all six~~
 6. ~~First release on GitHub Releases: October 18, 2026~~
 7. ~~Publish the full source code~~
 8. ~~Quests and Hidden Mickeys~~
