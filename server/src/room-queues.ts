@@ -58,7 +58,8 @@ export interface QueueDef {
   /**
    * A turn the SERVER ends (`stepDown`) instead of a timer — the music stages,
    * where the turn lasts as long as the song the performer picks. The stage
-   * hook (`setStageHook`) runs when the performer arrives.
+   * hook (`setStageHook`) runs when the performer arrives. On a seat
+   * (`holdUntilReleased`) it only adds the hook: the Checkers chairs.
    */
   hosted?: boolean;
   /**
@@ -89,6 +90,8 @@ export function setQueueGate(name: string, isOpen: (roomInstance: string) => boo
 
 export const MONORAIL_MIXER_STAGE = "Monorail music stage";
 export const STREET_MIXER_STAGE = "Street Party music stage";
+/** The Magic Shop Checkers seats, by side (checkers.ts): 1 blue, 2 red. */
+export const CHECKERS_SEATS = { 1: "Checkers blue seat", 2: "Checkers red seat" } as const;
 
 export const QUEUES: QueueDef[] = [
   {
@@ -210,6 +213,31 @@ export const QUEUES: QueueDef[] = [
     holdMs: 0,
     leavesRoom: true,
   },
+  /**
+   * Magic Shop Checkers: Disney's tiles, `room.vmk_checkers.object.xml` —
+   * `blue_queue_1..5` -> `player1_sit`, `red_queue_1..5` -> `player2_sit`. The
+   * seat is held until the game is over (checkers.ts).
+   */
+  {
+    name: CHECKERS_SEATS[1],
+    room: "vmk_checkers",
+    line: [105, 112, 119, 125, 126],
+    stage: 127,
+    exit: [],
+    holdMs: 0,
+    holdUntilReleased: true,
+    hosted: true,
+  },
+  {
+    name: CHECKERS_SEATS[2],
+    room: "vmk_checkers",
+    line: [43, 44, 45, 46, 47],
+    stage: 48,
+    exit: [],
+    holdMs: 0,
+    holdUntilReleased: true,
+    hosted: true,
+  },
 ];
 
 /** What the engine needs from a player's connection. */
@@ -281,6 +309,12 @@ export function queuedIn(roomInstance: string, userId: number): { def: QueueDef;
     if (run.waiting.some((w) => w.member.userId === userId)) return { def: run.def, onStage: false };
   }
   return undefined;
+}
+
+/** Who holds a queue's stage (0 = nobody) and who waits for it, front first. */
+export function queueStatus(roomInstance: string, def: QueueDef): { performer: number; waiting: number[] } {
+  const run = running.get(keyOf(roomInstance, def));
+  return { performer: run?.performer?.userId ?? 0, waiting: run?.waiting.map((w) => w.member.userId) ?? [] };
 }
 
 /** A player arrived on the join tile. */
@@ -426,7 +460,7 @@ function advance(run: Running): void {
       return;
     }
     front.member.walk(path, () => {
-      if (run.performer !== front.member || def.holdUntilReleased) return;
+      if (run.performer !== front.member) return;
       if (def.hosted) {
         try {
           stageHooks.get(def.name)?.(run.roomInstance, front.member.userId);
@@ -435,6 +469,7 @@ function advance(run: Running): void {
         }
         return;
       }
+      if (def.holdUntilReleased) return;
       run.timer = setTimeout(() => finishTurn(run), def.holdMs);
     }, def.stageFacing);
   }
