@@ -60,6 +60,11 @@ export interface MagicPin {
    * the feet and `MFX-treasure`), which ends the magic early.
    */
   detector?: boolean;
+  /**
+   * A Magic Shop Checkers trick (`TRICK` in checkers-rules.ts): no effect on the
+   * avatar; it starts the trick in the player's game, on their turn.
+   */
+  checkersTrick?: number;
 }
 
 /** Treasure Detector's find: `PrepareFx` 14 adds the coin frames to 13's glow. */
@@ -112,6 +117,12 @@ const PINS = new Map<number, MagicPin>([
   [12184, { effect: 0, treasure: 3, word: "YoHoGold!" }], // Gold Treasure Key
   [2220, { effect: 27, word: "zap!" }], // Lightning
   [2328, { effect: 115, word: "Stitch!" }], // Stitch Spaceship
+  // Magic Shop Checkers tricks; the words are the wiki's.
+  [2355, { effect: 0, checkersTrick: 1, word: "Sleight!" }], // Sleight of Hand
+  [2356, { effect: 0, checkersTrick: 2, word: "Levitate!" }], // Levitation
+  [2357, { effect: 0, checkersTrick: 3, word: "Illusion!" }], // Optical Illusion
+  [2358, { effect: 0, checkersTrick: 4, word: "Saw!" }], // Cut in Two
+  [2359, { effect: 0, checkersTrick: 5, word: "Disappear!" }], // Disappearing Act
   [2369, { effect: 34, word: "Confetti!" }], // Confetti — MFX-confette
   [2382, { effect: 35, word: "Float!" }], // Levitation — `magic_levitation_*` frames are drawn for effect 35
   [2383, { effect: 110, guess: true }], // Mike's Car — the yellow car
