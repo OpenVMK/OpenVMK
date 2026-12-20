@@ -924,50 +924,6 @@ function applySeasonToLoadingScreens(text: string): string {
  * is exactly how the seasonal loading-screen filter first appeared to fail:
  * `/shockwave/` has its own branch that called `serveFile` directly.
  */
-/**
- * Sprite slots the furnimap mirrors but forgets to mark as mirrored.
- *
- * An animated item draws its moving part into a placeholder slot the furnimap
- * declares as `<SPR GFX="null" …/>`; `CRoomItemStateAnimator` swaps the MEMBER
- * and leaves the slot's other attributes alone. So the slot — not the animation
- * — decides whether that layer is flipped.
- *
- * The scoreboard's DIR 3 draws its body from the dir-5 art with `FLP="1"`, but
- * its placeholder carries no `FLP`. Its animation supplies dir-5 art too, which
- * then lands UNflipped on a mirrored body: the lights sit on the wrong side and
- * the item only looks right at dir 5. Adding the missing `FLP` makes the layers
- * agree.
- *
- * ⚠ This adds an attribute to a sprite that already exists. It does NOT rename
- * a sprite or redefine an item — the trap documented at `furnimapFile`, where a
- * variant page redefines a code with sprite names its cast no longer has, and
- * the furniture vanishes from the room.
- *
- * Dirs 1 and 7 are NOT fixable this way: the scoreboard's animation defines no
- * frames for them at all, so there is nothing to flip.
- */
-const FURNIMAP_FLIPS: Array<{ code: number; dir: number }> = [{ code: 40, dir: 3 }];
-
-function patchFurnimap(xml: string): string {
-  let flipped = 0;
-  let out = xml;
-  for (const { code, dir } of FURNIMAP_FLIPS) {
-    out = out.replace(
-      new RegExp(`<ITEM\\b[^>]*\\bCODE="${code}"[^>]*>[\\s\\S]*?</ITEM>`),
-      (item) =>
-        item.replace(new RegExp(`<DIR NUM="${dir}">[\\s\\S]*?</DIR>`), (block) =>
-          block.replace(/<SPR GFX="null"([^>]*?)\/>/g, (spr, attrs: string) => {
-            if (/\bFLP=/.test(attrs)) return spr;
-            flipped++;
-            return `<SPR GFX="null"${attrs}FLP="1" />`;
-          }),
-        ),
-    );
-  }
-  if (flipped > 0) console.log(`[furnimap] flipped ${flipped} animated sprite slot(s)`);
-  return out;
-}
-
 function serveArchiveFile(req: IncomingMessage, res: ServerResponse, file: string, pathname: string): void {
   if (/loadingscreens_\d+$/i.test(pathname)) {
     // Its artwork URLs name the authored host — see public-url.ts.
@@ -976,8 +932,8 @@ function serveArchiveFile(req: IncomingMessage, res: ServerResponse, file: strin
     return;
   }
   if (/^\/fm\/\d+$/.test(pathname) || /furnituremaps/i.test(pathname)) {
-    const body = patchFurnimap(readFileSync(file, "latin1"));
-    send(res, 200, Buffer.from(body, "latin1"), "text/plain; charset=iso-8859-1");
+    // Fixes to the furnimap go in the file itself, not into a transform here.
+    send(res, 200, readFileSync(file), "text/plain; charset=iso-8859-1");
     return;
   }
   serveFile(res, file);
