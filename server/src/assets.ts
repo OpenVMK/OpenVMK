@@ -945,8 +945,17 @@ function applySeasonToLoadingScreens(text: string): string {
  *
  * Dirs 1 and 7 are NOT fixable this way: the scoreboard's animation defines no
  * frames for them at all, so there is nothing to flip.
+ *
+ * The Quest Kiosk (374) at DIR 3 draws its tower with its own dir-3 art (so the
+ * VMK logo reads the right way round) and its feet with FLP'd dir-5 art, but
+ * plays dir 5's ring `item_374_1_0_5_2_<n>` in the unmarked placeholder: the
+ * ring hung unmirrored left of the logo. A scan of every ANI against this
+ * furnimap found no other animated slot whose art facing disagrees with its FLP.
  */
-const FURNIMAP_FLIPS: Array<{ code: number; dir: number }> = [{ code: 40, dir: 3 }];
+const FURNIMAP_FLIPS: Array<{ code: number; dir: number }> = [
+  { code: 40, dir: 3 },
+  { code: 374, dir: 3 },
+];
 
 function patchFurnimap(xml: string): string {
   let flipped = 0;
