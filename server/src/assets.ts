@@ -593,48 +593,6 @@ function resolveCoreCastOverride(): string | null {
 }
 
 /**
- * Basename -> full path for every cast in the archive, built once on first use.
- * `siteref/` and `Backup/` are skipped: they are duplicate trees and would make
- * the mapping ambiguous without adding anything.
- */
-let castIndex: Map<string, string> | null = null;
-
-function findCastByBasename(name: string): string | null {
-  if (castIndex === null) {
-    castIndex = new Map();
-    const walk = (dir: string, depth: number) => {
-      if (depth > 6) return;
-      let entries: string[];
-      try {
-        entries = readdirSync(dir);
-      } catch {
-        return;
-      }
-      for (const entry of entries) {
-        const full = join(dir, entry);
-        let stats;
-        try {
-          stats = statSync(full);
-        } catch {
-          continue;
-        }
-        if (stats.isDirectory()) {
-          if (entry === "siteref" || entry === "Backup") continue;
-          walk(full, depth + 1);
-        } else if (/\.(cct|cst)$/i.test(entry)) {
-          const base = entry.replace(/\.(cct|cst)$/i, "");
-          if (!castIndex!.has(base)) castIndex!.set(base, full);
-        }
-      }
-    };
-    walk(SHOCKWAVE, 0);
-    console.log(`[archive] indexed ${castIndex.size} casts by basename`);
-  }
-  const stem = name.replace(/\.(cct|cst)$/i, "");
-  return castIndex.get(stem) ?? null;
-}
-
-/**
  * Seasonal decoration: `VMK_SEASON=xmas|halloween` (see seasons.ts).
  *
  * The archived build's config points several rooms at Christmas-decorated variants:
@@ -656,55 +614,7 @@ const SEASON = seasonFromEnv();
 const castPathExists = castExtracted;
 
 /**
- * Rooms whose configured sound cast is demonstrably the wrong track.
- *
- * Keyed by room number -> [wrong basename, correct basename]. This is
- * deliberately an explicit table and NOT a naming-convention rule. The
- * convention (`vmk_spaces/vmk_X` -> `vmk_sound/vmk_snd_X`) holds for only 77 of
- * 139 rooms, and the rooms that break it mostly break it *legitimately*: the 11
- * dark-ride rooms all share the `vmk_dark_ride_room` space cast but each has its
- * own score (`vmk_snd_darkride_alice1..6`, `..._peterpan1..5`). Applying the
- * convention wholesale would overwrite all of those with one track.
- *
- * Room 48 (Esplanade) — evidence this one is config damage, not a design choice:
- *   1. Its configured path `vmk_sound/holiday/vmk_snd_main_street2` does not
- *      exist. `vmk_sound/holiday/` contains exactly one file, vmk_snd_hub2, so
- *      the `holiday/` prefix was applied wholesale to paths that never had a
- *      seasonal variant. Only rooms 3, 4, 35 and 48 carry such a dead path.
- *   2. Room 4 (musical_mainstreet) carries the byte-identical string. Room 4 IS
- *      Main Street, where main_street2 belongs; room 48 is a different land.
- *      The line was copied.
- *   3. `vmk_snd_vmk_esplanade.cct` (191KB) exists, matches the room's own space
- *      cast `vmk_spaces/vmk_vmk_esplanade` exactly under the convention, and is
- *      referenced by no config line anywhere — orphaned by that copy-paste.
- *
- * Not fixed here: room 3 (mainstreet_square) de-holidays to `vmk_snd_main_street1`,
- * while an orphaned `vmk_snd_mainstreet_square` also exists. Both are plausible
- * Main Street tracks and several near-duplicate copies exist
- * (vmk_snd_main_street / _street1 / mainstreet1, all ~203KB), so there is no
- * evidence to pick between them. Left as configured.
- */
-const SOUND_FIXUPS = new Map<string, [string, string]>([
-  // Room 48 was derived from orphan-detection alone, before we had a reference.
-  // Disney's own `external_variables_1102` later confirmed it exactly.
-  ["48", ["vmk_snd_main_street2", "vmk_snd_vmk_esplanade"]],
-  //
-  // ⚠ Rooms 3 and 4 were briefly added here because that same Disney file gives
-  // both `vmk_snd_main_street`. REVERTED — `external_variables_1102` is a
-  // *version*, and an early one: it assigns Town Square and Main Street the
-  // single `vmk_snd_main_street` track, while the archive carries
-  // `_street1` and `_street2`, a later split into two tracks. The archived config
-  // reflects the newer state and is correct here.
-  //
-  // The rule this establishes: Disney 1102 overrides ours only where ours is
-  // demonstrably *damaged* — a dead path, a copy-pasted duplicate, an injected
-  // host. It does NOT override on content that simply changed between versions.
-  // Room 48 qualifies (its path `vmk_sound/holiday/vmk_snd_main_street2` does
-  // not exist and is byte-identical to room 4's line). Rooms 3 and 4 do not.
-]);
-
-/**
- * Rewrite `room.cast.*`: de-holiday, apply sound fixups, and **drop entries
+ * Rewrite `room.cast.*`: de-holiday, and **drop entries
  * whose cast cannot be served at all**.
  *
  * ⚠ Entries cannot simply be deleted. `CRoomHandler._EnterRoom` walks
@@ -754,22 +664,10 @@ function applySeasonToVariables(text: string): string {
         swapped++;
       }
     }
-    const fixup = SOUND_FIXUPS.get(room);
-    if (fixup) {
-      const [wrong, right] = fixup;
-      const base = chosen.split("/").pop() ?? "";
-      if (base === wrong) {
-        const corrected = chosen.replace(new RegExp(`${wrong}$`), right);
-        if (castPathExists(corrected)) {
-          console.log(`[season] room ${room}: sound ${wrong} -> ${right} (see SOUND_FIXUPS)`);
-          chosen = corrected;
-        }
-      }
-    }
     // Last gate: can the client load this cast at all? The extraction is keyed
-    // by basename, so a config path that disagrees with the archive's directory
-    // layout (the one existing pirates stage lives in vmk_minigame/, not
-    // vmk_spaces/) still resolves.
+    // by basename, so this passes a config path in the wrong folder; the TS
+    // client still loads it, but Shockwave asks for that exact path and gets a
+    // 404. Keep the config's paths exact.
     if (!castPathExists(chosen)) {
       unresolvable.push(`${room}:${chosen}`);
       continue;
@@ -861,30 +759,8 @@ function resolveArchiveFile(pathname: string): string | null {
     const file = safePath(SHOCKWAVE, candidate);
     if (file && isFile(file)) return file;
   }
-  // Last resort: match on BASENAME anywhere in the archive.
-  //
-  // The config's cast paths do not always match the mirror's layout. Measured:
-  // of 65 `room.cast.*` paths that 404 on their exact path, 7 exist under a
-  // different directory — `vmk_spaces/vmk_pirates2_game_preshow` is really in
-  // `vmk_minigame/`, `vmk_sound/holiday/vmk_snd_main_street1` is really in
-  // `vmk_sound/`, and `vmk_spaces/vmk_holiday_overlays/vmk_holiday_animation`
-  // in `vmk_spaces/`. Those three block Town Square, Central Plaza, Main Street
-  // and the Esplanade — rooms that otherwise hang the client's load bar forever
-  // with nothing on the wire to explain it, because `_EnterRoom` hands over a
-  // room code and the client resolves the casts itself.
-  //
-  // Only applied to cast-ish requests, and only after every exact path has
-  // failed, so it cannot shadow a correct file.
-  if (/\.(cct|cst)$/i.test(rel) || !extname(rel)) {
-    const base = rel.split("/").pop() ?? "";
-    if (base) {
-      const found = findCastByBasename(base);
-      if (found) {
-        console.log(`[archive] ${rel} not at that path; served ${found.replace(SHOCKWAVE, "<archive>")}`);
-        return found;
-      }
-    }
-  }
+  // No search by file name: a cast path in the config must name the file where
+  // it actually lives. Fix a wrong path in the config, not here.
   return null;
 }
 
@@ -1758,47 +1634,9 @@ function route(req: IncomingMessage, res: ServerResponse) {
   // them under siteref/, so map the one onto the other. Covers the loading
   // screen art (image_<n>_0.jpg) and anything else served from that directory.
   if (pathname.startsWith("/homepage/download/")) {
+    // Billboard art is stored under the exact names `external_texts` asks for
+    // (image_89_0.jpg etc.); there is no search for other spellings.
     if (tryServeArchive(req, res, `/siteref${pathname}`)) return;
-
-    /**
-     * ⚠ THE BILLBOARD ART SURVIVED THE RECOVERY UNDER OTHER NAMES.
-     *
-     * Room billboards are authored in `external_texts` as absolute URLs on the
-     * dead host, and `CBillBoardManager.InitBillBoard` queues `#content`
-     * verbatim:
-     *
-     *   room.96.board.1 = [ "Gallery_1": [#content:
-     *     "http://www2.virtualmagickingdom.com/homepage/download/image_89_0.jpg" …
-     *
-     * The exact-name lookup above misses, the download fails, and the board is
-     * blank with only `Download error: BillBoardExternal:N Unknown error!` to
-     * show for it. But the files ARE here — re-encoded and, in one case, with
-     * the two numbers transposed:
-     *
-     *   wanted image_89_0.jpg  ->  on disk as image_0_89.jpg
-     *   wanted image_91_0.jpg  ->  on disk as image_91_0.png
-     *   wanted image_92_0.jpg  ->  on disk as image_92_0.png
-     *
-     * So this is a recovery-naming gap, not a client bug, and matching the file
-     * the archive actually holds is the honest fix. Scoped deliberately: only
-     * `image_<a>_<b>.<ext>` in this one directory, only after the exact path has
-     * already failed, and only across the extensions the archive uses. Anything
-     * genuinely absent (image_90, and Sci-Fi's 93-97) still 404s rather than
-     * being papered over with the wrong picture.
-     */
-    const image = /^\/homepage\/download\/(image)_(\d+)_(\d+)\.(jpg|jpeg|png|gif)$/i
-      .exec(pathname);
-    if (image) {
-      const [, stem, first, second] = image;
-      const extensions = ["jpg", "png", "jpeg", "gif"];
-      const names: string[] = [];
-      for (const ext of extensions) names.push(`${stem}_${first}_${second}.${ext}`);
-      // The transposed spelling, e.g. image_89_0 -> image_0_89.
-      for (const ext of extensions) names.push(`${stem}_${second}_${first}.${ext}`);
-      for (const name of names) {
-        if (tryServeArchive(req, res, `/siteref/homepage/download/${name}`)) return;
-      }
-    }
   }
 
   // OpenVMK-era PHP stubs — log and return empty JSON for now
