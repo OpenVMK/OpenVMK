@@ -49,7 +49,7 @@ const SOUNDS: Record<Season, Record<string, string>> = {
   xmas: {
     vmk_snd_hub2: "vmk_sound/vmk_snd_hub2_xmas",
     vmk_snd_main_street1: "vmk_sound/xmas/vmk_snd_dreidel", // Town Square
-    vmk_snd_main_street2: "vmk_sound/xmas/vmk_snd_jingle_bells", // Main Street
+    vmk_snd_main_street: "vmk_sound/xmas/vmk_snd_jingle_bells", // Main Street
     vmk_snd_vmk_esplanade: "vmk_sound/xmas/vmk_snd_jingle_bells", // shares Main Street's
     vmk_snd_castle_courtyard: "vmk_sound/xmas/vmk_snd_nutcracker",
   },
@@ -57,7 +57,7 @@ const SOUNDS: Record<Season, Record<string, string>> = {
     vmk_snd_hub2: "vmk_sound/vmk_halloween/vmk_snd_hub2_halloween",
     // Town Square and Main Street share one Halloween track.
     vmk_snd_main_street1: "vmk_sound/vmk_halloween/vmk_snd_main_street_halloween",
-    vmk_snd_main_street2: "vmk_sound/vmk_halloween/vmk_snd_main_street_halloween",
+    vmk_snd_main_street: "vmk_sound/vmk_halloween/vmk_snd_main_street_halloween",
   },
 };
 
