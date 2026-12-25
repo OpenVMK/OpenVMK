@@ -86,6 +86,8 @@ const DOUBLE_CLICK_SLOP = 4;
 export function installMovieEnvironment(options: EnvironmentOptions): {
   /** Call from pointer handlers so `the mouseH`/`mouseV` track the canvas. */
   setMouse: (x: number, y: number) => void;
+  /** The movie-wide `cursor n`, as a CSS cursor. */
+  movieCursor: () => string;
   /** Press/release, plus the sprite the press landed on for `the clickOn`. */
   setMouseButton: (down: boolean, spriteNum: number) => void;
   /** Call from key handlers; `the key` is the character, `keyCode` the code. */
@@ -96,6 +98,7 @@ export function installMovieEnvironment(options: EnvironmentOptions): {
   setModifiers: (shift: boolean, control: boolean, option: boolean, command: boolean) => void;
 } {
   const started = performance.now();
+  let movieCursor = "default";
   let mouseX = 0;
   let mouseY = 0;
   let mouseIsDown = false;
@@ -234,11 +237,12 @@ export function installMovieEnvironment(options: EnvironmentOptions): {
       const lower = wanted.toLowerCase();
       return [...held.values()].some((k) => k.toLowerCase() === lower) ? 1 : 0;
     },
-    // `cursor n` — the hourglass during loading. Mapped to the CSS cursor so the
-    // page actually reflects it rather than pretending.
+    // `cursor n` — the hourglass during loading, and 200 (hidden) in Fireworks.
+    // Only recorded: the host shows it on the CANVAS, where no sprite has a
+    // cursor of its own. On the page it would hide the pointer off the stage too.
     cursor: (shape) => {
       const code = Number(shape);
-      document.body.style.cursor = code === 4 ? "progress" : code === 200 ? "none" : code === -1 ? "default" : "auto";
+      movieCursor = code === 4 ? "progress" : code === 200 ? "none" : "default";
       return VOID;
     },
   });
@@ -363,6 +367,7 @@ export function installMovieEnvironment(options: EnvironmentOptions): {
   });
 
   return {
+    movieCursor: () => movieCursor,
     setMouse: (x, y) => {
       mouseX = Math.round(x);
       mouseY = Math.round(y);

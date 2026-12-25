@@ -3164,27 +3164,107 @@ export async function bootClient(options: BootOptions): Promise<BootedClient> {
    * `CEventBroker.setcursor` stores Director's own codes, so this is just the
    * other half of that mapping:
    *
-   *     -1 arrow   1 ibeam   2 crosshair   3 crossbar   4 timer   0 unset
+   *     -1 arrow   1 ibeam   2 crosshair   3 crossbar   4 timer   200 hidden
+   *      0 unset — the movie-wide `cursor n` applies
    *
-   * ⚠ A LIST IS A CUSTOM CURSOR — `[memberNum, maskNum]`, the cast art Director
-   * would blit. VMK sets one on every clickable element, so mapping it to
-   * `pointer` is what makes buttons feel like buttons; drawing the actual cast
-   * cursor would need a hardware-cursor image and is not what the player
-   * notices.
+   * "Unset" must not answer "default": that hid the loading hourglass, and left
+   * the arrow drawn on top of Fireworks' own aiming sprite, which it hides the
+   * cursor for.
+   *
+   * ⚠ A LIST IS A CUSTOM CURSOR — `[memberNum, maskNum]`, VMK's own hand
+   * (`cursor.finger`) on everything clickable. See `castCursor`.
    */
   const cssCursorFor = (channel: SpriteChannel | null): string => {
     const raw = (channel as unknown as { cursor?: unknown } | null)?.cursor;
-    if (raw === undefined || raw === null) return "default";
-    if (typeof (raw as { toArray?: unknown })?.toArray === "function") return "pointer";
+    if (raw === undefined || raw === null) return input.movieCursor();
+    if (typeof (raw as { toArray?: unknown })?.toArray === "function") {
+      return castCursor((raw as { toArray(): LingoValue[] }).toArray());
+    }
     const code = Number(raw);
-    if (!Number.isFinite(code)) return "default";
+    if (!Number.isFinite(code)) return input.movieCursor();
     switch (code) {
+      case 0: return input.movieCursor();
       case 1: return "text";
       case 2:
       case 3: return "crosshair";
       case 4: return "wait";
+      case 200: return "none";
       default: return "default";
     }
+  };
+
+  /**
+   * Cast art as a CSS cursor image, with the member's regPoint as the hotspot.
+   *
+   * Masked the way LibreShockwave's `CursorManager::applyCursorMask` does it: a
+   * white mask pixel is transparent, anything else shows the cursor's own pixel
+   * opaque.
+   *
+   * Always the art's own size (16x16), however large the stage is displayed: it
+   * sits beside the system arrow, which does not grow with the stage either.
+   *
+   * Falls back to the browser's hand until the art arrives, or if it cannot be
+   * read.
+   */
+  const castCursors = new Map<string, string>();
+  const castCursor = (parts: LingoValue[]): string => {
+    const shape = registry.member(parts[0]);
+    const art = shape.image;
+    if (!(art instanceof LingoImage) || art.width <= 0 || art.height <= 0) return "pointer";
+    const maskMember = parts.length > 1 ? registry.member(parts[1]) : null;
+    const heldMask = maskMember?.image;
+    const mask = heldMask instanceof LingoImage && heldMask.width > 0 ? heldMask : null;
+
+    const key = `${String(shape.number)}/${String(maskMember?.number ?? 0)}`;
+    const cached = castCursors.get(key);
+    if (cached !== undefined) return cached;
+
+    art.requestSource();
+    mask?.requestSource();
+    if (!art.source || (mask && !mask.source)) return "pointer";
+
+    let css = "pointer";
+    try {
+      const pixelsOf = (image: LingoImage): ImageData => {
+        const surface = document.createElement("canvas");
+        surface.width = art.width;
+        surface.height = art.height;
+        const context = surface.getContext("2d", { willReadFrequently: true })!;
+        context.drawImage(image.source as CanvasImageSource, 0, 0);
+        return context.getImageData(0, 0, art.width, art.height);
+      };
+      const pixels = pixelsOf(art);
+      if (mask) {
+        const cut = pixelsOf(mask).data;
+        for (let i = 0; i < cut.length; i += 4) {
+          const clear = cut[i + 3] === 0 ||
+            (cut[i] === 255 && cut[i + 1] === 255 && cut[i + 2] === 255);
+          pixels.data[i + 3] = clear ? 0 : 255;
+        }
+      }
+      const cursor = document.createElement("canvas");
+      cursor.width = art.width;
+      cursor.height = art.height;
+      cursor.getContext("2d")!.putImageData(pixels, 0, 0);
+      const hotspot = (at: number, size: number): number =>
+        Math.min(size - 1, Math.max(0, Math.trunc(at)));
+      const x = hotspot(shape.regPoint.locH, art.width);
+      const y = hotspot(shape.regPoint.locV, art.height);
+      css = `url("${cursor.toDataURL()}") ${String(x)} ${String(y)}, pointer`;
+    } catch (cause) {
+      log(`cursor: ${shape.name} cannot be drawn — ${(cause as Error).message}`);
+    }
+    castCursors.set(key, css);
+    return css;
+  };
+
+  let shownCursor: string | null = null;
+  const showCursor = (): void => {
+    const css = cssCursorFor(hoveredChannel);
+    // Compared with what was last ASKED for: the browser rewrites the value.
+    if (css === shownCursor) return;
+    shownCursor = css;
+    options.canvas.style.cursor = css;
   };
 
   /**
@@ -3208,7 +3288,7 @@ export async function bootClient(options: BootOptions): Promise<BootedClient> {
       hoveredChannel = over;
       dispatchMouse(over, "mouseEnter");
     }
-    options.canvas.style.cursor = cssCursorFor(over);
+    showCursor();
   });
 
   /**
@@ -3235,6 +3315,9 @@ export async function bootClient(options: BootOptions): Promise<BootedClient> {
   const pumpMouseWithin = (): void => {
     const target = pressedChannel ?? hoveredChannel;
     if (target) dispatchMouse(target, "mouseWithin");
+    // Under a still mouse too: cursor art can arrive, and Lingo can change a
+    // button's cursor, with no movement to notice it.
+    showCursor();
   };
   const startWithinPump = (): void => {
     if (withinTimer !== null) return;
