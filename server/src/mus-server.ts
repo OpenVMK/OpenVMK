@@ -4653,6 +4653,22 @@ function createVmkSession(
     send(MSG.RECEIVE_WORN_PINS, params, `ReceiveWornPins ${worn.length}`);
   };
 
+  /**
+   * The "Character's Clothing" list (inventory 2), replacing it.
+   * ⚠ `2535` MERGES into the client's list and never deletes, so on its own
+   * the garment just swapped out stays listed beside the new one. An empty
+   * `2532` for inventory 2 with the clear flag set empties it first.
+   */
+  const sendWornClothes = (): void => {
+    const worn = wornClothingSets();
+    send(MSG.RECEIVE_ITEM_LIST, [{ int: 2 }, { int: 1 }, { int: 0 }], "ReceiveItemList inventory=2 (clear)");
+    const params: OutgoingParam[] = [{ int: worn.length }];
+    for (const setId of worn) {
+      params.push({ int: setId }, { int: setId }, { str: String(setId) });
+    }
+    send(MSG.RECEIVE_WORN_CLOTHES, params, `ReceiveWornClothes ${worn.length}`);
+  };
+
   const sendItemList = (inventoryId: number): void => {
     // Clothes, furniture and pins all live in inventory 1; 3 is worn pins,
     // 5 is VMKs, and both are empty until those systems exist.
@@ -11071,7 +11087,6 @@ function createVmkSession(
           console.log(`[${label}] backfilled ${healed} worn clothing item(s) into the inventory`);
         }
       }
-      const worn = wornClothingSets();
 
       // ⚠ STAGGERED, not sent as a burst.
       //
@@ -11102,13 +11117,7 @@ function createVmkSession(
       // Splitting inventory 1 is not possible; only the gap between whole
       // messages can be widened.
       for (const id of inventories) steps.push(() => sendItemList(id));
-      steps.push(() => {
-        const wornParams: OutgoingParam[] = [{ int: worn.length }];
-        for (const setId of worn) {
-          wornParams.push({ int: setId }, { int: setId }, { str: String(setId) });
-        }
-        send(MSG.RECEIVE_WORN_CLOTHES, wornParams, `ReceiveWornClothes ${worn.length}`);
-      });
+      steps.push(sendWornClothes);
       // ⚠ Always sent, even at zero. This is the only message that initialises
       // the worn-pins grid (inventory 3); without it that grid stays VOID and
       // opening the pins tab takes the client down. Nothing asks for it — it
@@ -11220,6 +11229,8 @@ function createVmkSession(
       );
       console.log(`[${label}] figure changed to [${figure.join(", ")}]`);
       quests?.clothesChanged();
+      // The client asks for its inventory once per room, so tell it now.
+      sendWornClothes();
 
       const padded = [...figure.slice(0, 12)];
       while (padded.length < 12) padded.push(-1);
