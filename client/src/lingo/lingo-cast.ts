@@ -2327,9 +2327,19 @@ export class SpriteChannel {
    * (`CAnimationChannel.update` → `#rotation`): the Music Mixer spotlights, the
    * Drive-In beams, the High School spotlights, Shark Reef ripples and others.
    * It used to be stored as a loose property nobody read, so they all stood
-   * still. Drawn in `Stage.blitMirrored`. `skew` is still not drawn.
+   * still. Drawn in `Stage.blitMirrored`.
    */
   rotation = 0;
+  /**
+   * `the skew of sprite` — degrees the picture's vertical axis leans away from
+   * its horizontal one, on top of `rotation`.
+   *
+   * ⚠ DIRECTOR AUTHORS A HORIZONTAL MIRROR AS ROTATION 180 + SKEW 180. With only
+   * the rotation drawn, the gophers in two of the three holes of the Baseball
+   * Diamond (room 79, `wideworld.ani`) popped up upside down and below their
+   * holes. The Shark Reef ripples and Mad Hatter lamp glows use small angles.
+   */
+  skew = 0;
   color: LingoValue = VOID;
   bgColor: LingoValue = VOID;
   /**

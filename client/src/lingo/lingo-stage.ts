@@ -32,6 +32,7 @@ export interface RenderTarget {
   restore?(): void;
   translate?(x: number, y: number): void;
   rotate?(radians: number): void;
+  transform?(a: number, b: number, c: number, d: number, e: number, f: number): void;
   fillText?(text: string, x: number, y: number): void;
   fillRect?(x: number, y: number, w: number, h: number): void;
   /**
@@ -361,6 +362,8 @@ export interface DrawRecord {
   flipV?: boolean;
   /** `the rotation of sprite`, degrees clockwise about `pivotX/pivotY`. */
   rotation?: number;
+  /** `the skew of sprite`, degrees — see `SpriteChannel.skew`. */
+  skew?: number;
   /**
    * The registration point in SCREEN coordinates (`x + regPoint`), i.e. where
    * `loc` landed. `flipH`/`flipV` mirror about THIS point, not the box centre —
@@ -996,6 +999,7 @@ export class Stage {
         flipH: !!channel.flipH,
         flipV: !!channel.flipV,
         rotation: Number(channel.rotation) || 0,
+        skew: Number(channel.skew) || 0,
         // `loc` in screen space — the point `flipH`/`flipV` mirror about. Equals
         // `x + regPoint` (x is already `loc - regPoint`). See `blitMirrored`.
         pivotX: channel.locH,
@@ -1967,9 +1971,13 @@ export class Stage {
     // (`loc`, the reg point) — canvas `rotate` is clockwise too in screen
     // space. Applied after the mirror, so a flipped sprite turns as drawn.
     const turn = (record.rotation ?? 0) % 360;
+    // `the skew of sprite` turns only the picture's VERTICAL axis, by that much
+    // more than `rotation` turned both. Rotation 180 + skew 180 therefore puts
+    // the vertical axis back upright and leaves a plain left-right mirror.
+    const lean = (((record.skew ?? 0) % 360) * Math.PI) / 180;
     const canTransform = target.save && target.restore && target.translate && target.scale
-      && (!turn || target.rotate);
-    if ((!mirrored && !turn) || !canTransform) {
+      && (!turn || target.rotate) && (!lean || target.transform);
+    if ((!mirrored && !turn && !lean) || !canTransform) {
       this.blit(target, drawable, source, rotated, record);
       return;
     }
@@ -1978,6 +1986,7 @@ export class Stage {
     target.save!();
     target.translate!(cx, cy);
     if (turn) target.rotate!((turn * Math.PI) / 180);
+    if (lean) target.transform!(1, 0, -Math.sin(lean), Math.cos(lean), 0, 0);
     if (mirrored) target.scale!(record.flipH ? -1 : 1, record.flipV ? -1 : 1);
     target.translate!(-cx, -cy);
     this.blit(target, drawable, source, rotated, record);
